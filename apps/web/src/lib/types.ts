@@ -4,6 +4,7 @@ export type User = {
   display_name: string;
   target_band: number | null;
   preferred_module: "academic" | "general";
+  exam_date?: string | null;
 };
 
 export type EvaluationSummary = {
@@ -49,6 +50,7 @@ export type ObjectiveReport = {
     correct?: boolean;
     given?: unknown;
     canonical?: string;
+    details?: { reason?: string; limit?: number };
   }[];
   misses?: { question_id: string; number?: number; stem?: string; canonical?: string }[];
   explanations?: {
@@ -81,6 +83,21 @@ export type Report = {
     pronunciation_is_proxy?: boolean;
     duration_seconds?: number | null;
     words_per_minute?: number | null;
+    filler_per_100_words?: number;
+    pause_markers?: number;
+    speech_rate_band?: string;
+    speech_rate_note?: string;
+    pronunciation_has_audio?: boolean;
+    acoustic_rms?: number;
+    acoustic_silence_ratio?: number;
+    acoustic_pause_count?: number;
+    acoustic_long_pause_count?: number;
+    acoustic_energy_cv?: number;
+    acoustic_f0_hz?: number;
+    acoustic_zcr?: number;
+    acoustic_voiced_ratio?: number;
+    phone_coverage?: number;
+    pronunciation_has_phoneme_proxy?: boolean;
     task_coverage?: { coverage_ratio?: number | null; missing?: string[] };
   };
   writing?: Record<string, unknown>;
@@ -97,6 +114,7 @@ export type Report = {
     lexical_range_notes: string;
     vocabulary_upgrades: string[];
   };
+  model_answer?: string | null;
   scores?: {
     criteria: { criterion: string; band: number; rationale: string }[];
     overall_band: number | null;
@@ -188,12 +206,18 @@ export type ProgressSummary = {
     average_band: number | null;
     attempt_count: number;
     latest_band: number | null;
+    recency_band?: number | null;
   }[];
   next_focus: string | null;
   overall_estimate?: number | null;
   overall_confidence?: number | null;
   missing_skills?: string[];
-  type_accuracy?: Record<string, { correct: number; total: number }>;
+  type_accuracy?: Record<string, { correct: number; total: number; skill?: string; qtype?: string }>;
+  exam_date?: string | null;
+  days_to_exam?: number | null;
+  weekly_plan?: { title: string; detail: string; minutes: number; href?: string; skill?: string }[];
+  weakest_skill?: string | null;
+  weakest_qtype?: string | null;
 };
 
 export type StudyPlanItem = {
@@ -234,7 +258,16 @@ export type ContentQuestion = {
   number: number;
   qtype: string;
   stem: string;
-  options: { choices?: string[]; [key: string]: unknown };
+  options: {
+    choices?: string[];
+    unique?: boolean;
+    form?: { id?: string; title?: string; field?: string };
+    notes?: { id?: string; title?: string; field?: string };
+    map?: { id?: string; title?: string; places?: { id: string; label: string; x: number; y: number; name?: string }[] };
+    table?: { id?: string; title?: string; headers?: string[]; row_label?: string; blank_col?: number };
+    flowchart?: { id?: string; title?: string; steps?: { id: string; label: string; blank?: boolean }[] };
+    [key: string]: unknown;
+  };
   skill_tags: string[];
   marks: number;
   word_limit: number | null;
@@ -272,7 +305,7 @@ export type MockSession = {
   module: string;
   status: string;
   current_skill: string;
-  job_ids: Record<string, string>;
+  job_ids: Record<string, string | number>;
   skill_bands: Record<string, number>;
   overall_band: number | null;
   confidence: number | null;
@@ -294,10 +327,12 @@ export type NextPaper = {
   completed: number;
   total: number;
   visual: import("./taskVisuals").TaskVisualSpec | null;
+  model_answer?: string | null;
   speaking: {
     id: string;
     title: string;
     part1: { topic: string; examiner: string; questions: string[] };
+    part1_topics?: { topic: string; examiner: string; questions: string[] }[];
     part2: { topic: string; examiner: string; bullets: string[]; explain: string };
     part3: { examiner: string; questions: string[] };
   } | null;

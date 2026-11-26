@@ -36,7 +36,7 @@ from app.agents.prompts import (
 from app.agents.tools import analyze_text, word_count
 from app.agents.verify import apply_grammar_reconciliation, verify_specialist
 from app.config import settings
-from app.db.models import Attempt, CriterionScore, EvaluationJob, LlmCallLog, StudyPlanItem, User
+from app.db.models import Attempt, CriterionScore, EvaluationJob, LlmCallLog, PromptItem, StudyPlanItem, User
 from app.db.session import SessionLocal
 from app.llm.router import llm_router
 from app.schemas.agents import (
@@ -51,6 +51,8 @@ from app.schemas.agents import (
 )
 from app.scoring.bands import mean_band, round_half_band
 from app.services.payload import read_job_payload
+from app.services.acoustics import acoustic_features
+from app.services.phonemes import phoneme_coverage
 from app.services.stt import audio_duration_seconds, transcribe_audio
 
 
@@ -265,7 +267,44 @@ async def tools_node(state: EvaluationState) -> EvaluationState:
     if state.get("skill") == "speaking":
         tools["duration_seconds"] = meta.get("duration_seconds")
         tools["words_per_minute"] = meta.get("words_per_minute")
-        tools["pronunciation_is_proxy"] = state.get("speaking_mode") != "audio"
+        tools["pronunciation_is_proxy"] = True
+        audio_path = state.get("audio_path")
+        if audio_path:
+            acoustics = acoustic_features(audio_path)
+            if acoustics:
+                tools["acoustic_rms"] = acoustics.get("rms")
+                tools["acoustic_silence_ratio"] = acoustics.get("silence_ratio")
+                tools["acoustic_pause_count"] = acoustics.get("pause_count")
+                tools["acoustic_long_pause_count"] = acoustics.get("long_pause_count")
+                tools["acoustic_energy_cv"] = acoustics.get("energy_cv")
+                tools["acoustic_f0_hz"] = acoustics.get("f0_hz")
+                tools["acoustic_zcr"] = acoustics.get("zcr")
+                tools["acoustic_voiced_ratio"] = acoustics.get("voiced_ratio")
+                tools["acoustic_band_low"] = acoustics.get("band_low")
+                tools["acoustic_band_mid"] = acoustics.get("band_mid")
+                tools["acoustic_band_high"] = acoustics.get("band_high")
+                tools["pronunciation_has_audio"] = True
+                if acoustics.get("silence_ratio") is not None:
+                    tools["pause_markers"] = max(
+                        int(tools.get("pause_markers") or 0),
+                        int(float(acoustics["silence_ratio"]) * 10),
+                        int(acoustics.get("pause_count") or 0),
+                    )
+        wpm = tools.get("words_per_minute") or meta.get("words_per_minute")
+        if isinstance(wpm, (int, float)) and wpm > 0:
+            tools["speech_rate_band"] = (
+                "slow" if wpm < 90 else "measured" if wpm < 130 else "natural" if wpm < 170 else "rushed"
+            )
+            tools["speech_rate_note"] = (
+                f"About {int(wpm)} words/min from the recording. "
+                "Energy, pitch and voicing come from the WAV; phones are a grapheme proxy, not a trained ASR."
+            )
+        phones = phoneme_coverage(text, state.get("prompt") or "")
+        tools["phone_coverage"] = phones.get("phone_coverage")
+        tools["phone_expected"] = phones.get("expected_phone_count")
+        tools["phone_matched"] = phones.get("matched_phone_count")
+        tools["phone_missing_words"] = phones.get("missing_prompt_words")
+        tools["pronunciation_has_phoneme_proxy"] = True
     updated = {**state, "tools": tools, "agent_trace": _trace_stage(state, name="tools", kind="deterministic")}
     await patch_job_progress(
         state["job_id"],
@@ -627,9 +666,12 @@ def _deterministic_scores(state: EvaluationState) -> dict[str, Any]:
     if first:
         notes += f" Examiner first impression: {first}"
     confidence = 0.78
-    if state.get("speaking_mode") == "text":
-        confidence = min(confidence, 0.7)
-        notes += " Pronunciation is a text/audio-proxy estimate, not an official examiner score."
+    if state.get("skill") == "speaking":
+        confidence = min(confidence, 0.72 if state.get("speaking_mode") == "audio" else 0.68)
+        notes += (
+            " Pronunciation uses WAV pitch, voicing and energy plus a grapheme-to-phoneme "
+            "proxy from the transcript — not a trained acoustic phoneme ASR. Treat Pron as practice guidance only."
+        )
     if tools.get("under_length"):
         confidence = min(confidence, 0.72)
         notes += " Response is under the expected word count."
@@ -878,6 +920,12 @@ async def persist_node(state: EvaluationState) -> EvaluationState:
         ]
         state = {**state, "agent_trace": trace}
         report = _partial(state)
+        bank_id = _as_uuid(extra.get("bank_item_id") or state.get("bank_item_id"))
+        if bank_id:
+            paper = await db.get(PromptItem, bank_id)
+            model_answer = (paper.payload or {}).get("model_answer") if paper else None
+            if model_answer:
+                report["model_answer"] = model_answer
         overall = (state.get("band_scores") or {}).get("overall_band")
         attempt = Attempt(
             job_id=job.id,
@@ -892,7 +940,7 @@ async def persist_node(state: EvaluationState) -> EvaluationState:
             speaking_mode=state.get("speaking_mode"),
             overall_band=overall,
             parent_attempt_id=UUID(str(parent_id)) if parent_id else None,
-            bank_item_id=_as_uuid(extra.get("bank_item_id") or state.get("bank_item_id")),
+            bank_item_id=bank_id,
             report=report,
         )
         db.add(attempt)

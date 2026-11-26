@@ -97,7 +97,8 @@ services:
       context: ./apps/web
     restart: unless-stopped
     environment:
-      NEXT_PUBLIC_API_URL: http://localhost:8000
+      NEXT_PUBLIC_API_URL: same-origin
+      API_PROXY_TARGET: http://api:8000
       WATCHPACK_POLLING: "true"
       CHOKIDAR_USEPOLLING: "true"
     ports:

@@ -5,13 +5,15 @@ import { api } from "@/lib/api";
 import type { EvaluationSummary } from "@/lib/types";
 import { Button, Chip } from "@/components/ui/Button";
 import { AttemptRow } from "@/components/ui/AttemptRow";
-import { EmptyState, PageHeader, PageSkeleton } from "@/components/ui/PageHeader";
+import { EmptyState, ErrorCard, PageHeader, PageSkeleton } from "@/components/ui/PageHeader";
 
 export default function AttemptsPage() {
   const [rows, setRows] = useState<EvaluationSummary[]>([]);
   const [skill, setSkill] = useState("");
   const [module, setModule] = useState("");
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
     const params = new URLSearchParams();
@@ -19,12 +21,16 @@ export default function AttemptsPage() {
     if (module) params.set("module", module);
     const query = params.toString() ? `?${params}` : "";
     setLoading(true);
+    setError("");
     api
       .listEvaluations(query)
       .then(setRows)
-      .catch(() => setRows([]))
+      .catch((err) => {
+        setRows([]);
+        setError(err instanceof Error ? err.message : "Could not load attempts");
+      })
       .finally(() => setLoading(false));
-  }, [skill, module]);
+  }, [skill, module, reloadToken]);
 
   return (
     <div className="section-gap">
@@ -55,7 +61,11 @@ export default function AttemptsPage() {
           General Training
         </Chip>
       </div>
-      {loading ? (
+      {error ? (
+        <ErrorCard message={error}>
+          <Button onClick={() => setReloadToken((value) => value + 1)}>Try again</Button>
+        </ErrorCard>
+      ) : loading ? (
         <PageSkeleton />
       ) : rows.length === 0 ? (
         <EmptyState title="No attempts yet" body="Sit a Listening, Reading, Writing, or Speaking paper to see it here.">

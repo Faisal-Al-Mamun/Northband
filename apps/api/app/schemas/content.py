@@ -74,6 +74,7 @@ class NextPaperOut(BaseModel):
     completed: int = 0
     total: int = 0
     visual: dict[str, Any] | None = None
+    model_answer: str | None = None
     speaking: dict[str, Any] | None = None
 
 

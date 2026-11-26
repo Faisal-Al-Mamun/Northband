@@ -6,9 +6,51 @@ import re
 from typing import Any
 
 
+# Question types whose rubric is "NO MORE THAN n WORDS AND/OR A NUMBER".
+# A figure does not use one of those word slots. A number written in words does.
+_NUMBER_AND_WORDS = {
+    "short_answer",
+    "table_completion",
+    "note_completion",
+    "form_completion",
+    "diagram_label",
+    "flowchart_completion",
+}
+_NUMBER_TOKEN = re.compile(r"^[£$€]?\d+(?:[.:]\d+)?(?:st|nd|rd|th|%|p)?$", re.IGNORECASE)
+
+
+def _is_number_token(token: str) -> bool:
+    bare = token.strip().strip(".,;:()[]")
+    return bool(_NUMBER_TOKEN.fullmatch(bare))
+
+
+def ielts_word_count(value: str, *, allows_number: bool = False) -> int:
+    """Count words the way a Listening/Reading completion is marked.
+
+    Hyphenated compounds count as one word. A thousands separator does not
+    split a number into extra words. When the rubric allows a number, one
+    figure (15, £15, 15th, 9.30) does not use a word slot. A second figure
+    does, and a number written in words ("fifteen") always counts as a word.
+    """
+    text = str(value or "").strip().lower().replace("\u00a0", " ")
+    text = re.sub(r"(?<=\d)[, ](?=\d{3}\b)", "", text)
+    words = [word for word in text.split() if re.search(r"[a-z0-9]", word)]
+    if not allows_number:
+        return len(words)
+    skipped = False
+    count = 0
+    for word in words:
+        if not skipped and _is_number_token(word):
+            skipped = True
+            continue
+        count += 1
+    return count
+
+
 def normalize_answer(value: Any, *, strip_articles: bool = True) -> str:
-    text = str(value or "").strip().lower()
+    text = str(value or "").strip().lower().replace("\u00a0", " ")
     text = text.replace("’", "'").replace("`", "'")
+    text = re.sub(r"(?<=\d)[, ](?=\d{3}\b)", "", text)
     text = re.sub(r"\ba\.?\s*m\.?\b", "am", text)
     text = re.sub(r"\bp\.?\s*m\.?\b", "pm", text)
     text = re.sub(r"[^\w\s'\-/]", " ", text)
@@ -40,6 +82,23 @@ def _letter_aliases(qtype: str, canonical: str) -> list[str]:
         if key == "not given":
             return ["C", "NG", "NOT GIVEN"]
     return []
+
+
+def _letter_set(value: Any) -> set[str]:
+    if isinstance(value, (list, tuple, set)):
+        parts = [str(item) for item in value]
+    else:
+        parts = re.split(r"[,/;|\s]+", str(value or ""))
+    letters = set()
+    for part in parts:
+        token = part.strip().upper()
+        if re.fullmatch(r"[A-H]", token):
+            letters.add(token)
+        elif token:
+            match = re.match(r"^([A-H])\b", token)
+            if match:
+                letters.add(match.group(1))
+    return letters
 
 
 def _matches(candidate: str, canonical: str, variants: list[str], norms: dict[str, Any]) -> bool:
@@ -104,14 +163,34 @@ def grade_item(
         }
 
     if word_limit and isinstance(student_answer, str):
-        words = [w for w in student_answer.strip().split() if w]
-        if len(words) > word_limit:
+        allows_number = qtype in _NUMBER_AND_WORDS
+        if ielts_word_count(student_answer, allows_number=allows_number) > word_limit:
             return {
                 "correct": False,
                 "earned_marks": 0,
                 "max_marks": marks,
                 "details": {"reason": "word_limit", "limit": word_limit},
             }
+
+    if qtype == "mcq_multi":
+        need = _letter_set(canonical)
+        if not need:
+            for item in variants:
+                need |= _letter_set(item)
+        got = _letter_set(student_answer)
+        total = max(len(need), marks, 2)
+        # One mark per correct letter. An extra letter makes the whole item wrong,
+        # which is how a "choose TWO" box is marked when three letters are given.
+        if not need or len(got) > len(need):
+            earned = 0
+        else:
+            earned = len(need & got)
+        return {
+            "correct": bool(need) and got == need,
+            "earned_marks": earned,
+            "max_marks": total,
+            "details": {"need": sorted(need), "got": sorted(got)},
+        }
 
     extra = _letter_aliases(qtype, canonical)
     ok = _matches(student_answer, canonical, [*variants, *extra], norms)

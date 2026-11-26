@@ -12,8 +12,10 @@ export default function SettingsPage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
+    setLoadError("");
     api
       .me()
       .then((profile) => {
@@ -21,7 +23,7 @@ export default function SettingsPage() {
         setModule(profile.preferred_module);
       })
       .catch(() => setLoadError("Could not load your profile."));
-  }, []);
+  }, [reloadToken]);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,10 +31,16 @@ export default function SettingsPage() {
     setError("");
     setSaved(false);
     try {
+      const currentPassword = String(data.get("current_password") || "");
+      const newPassword = String(data.get("new_password") || "");
       const updated = await api.updateMe({
         display_name: String(data.get("display_name")),
         target_band: Number(data.get("target_band")),
         preferred_module: module,
+        exam_date: String(data.get("exam_date") || "") || null,
+        ...(newPassword
+          ? { current_password: currentPassword, new_password: newPassword }
+          : {}),
       });
       setUser(updated);
       setSaved(true);
@@ -45,7 +53,10 @@ export default function SettingsPage() {
   if (loadError) {
     return (
       <ErrorCard message={loadError}>
-        <Button href="/login">Sign in again</Button>
+        <Button onClick={() => setReloadToken((value) => value + 1)}>Try again</Button>
+        <Button href="/login" variant="secondary">
+          Sign in again
+        </Button>
       </ErrorCard>
     );
   }
@@ -79,7 +90,15 @@ export default function SettingsPage() {
           />
           <span className="helper">Half bands from 4.0 to 9.0.</span>
         </label>
-        <div>
+        <label>
+          Exam date
+          <input name="exam_date" type="date" defaultValue={user.exam_date?.slice(0, 10) || ""} />
+          <span className="helper">
+            Optional. Progress builds a weekly plan from this date. The plan tightens inside 21 days and becomes a full
+            mock week inside 7 days.
+          </span>
+        </label>
+        <div role="group" aria-label="Preferred module">
           <p className="field-label">Preferred module</p>
           <div className="chip-row">
             <Chip selected={module === "academic"} onClick={() => setModule("academic")}>
@@ -90,6 +109,15 @@ export default function SettingsPage() {
             </Chip>
           </div>
         </div>
+        <label>
+          Current password
+          <input name="current_password" type="password" autoComplete="current-password" />
+        </label>
+        <label>
+          New password
+          <input name="new_password" type="password" minLength={8} maxLength={72} autoComplete="new-password" />
+          <span className="helper">Leave blank to keep your current password. New passwords need 8–72 characters.</span>
+        </label>
         {error && <p className="error">{error}</p>}
         <Button type="submit">Save settings</Button>
       </form>

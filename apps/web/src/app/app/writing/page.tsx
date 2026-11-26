@@ -4,9 +4,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { NextPaper } from "@/lib/types";
-import { formatClock, recommendedMinutes, wordCount } from "@/lib/labels";
+import { formatClock, recommendedMinutes, wordCount, writingChecks } from "@/lib/labels";
 import { formatWritingPrompt } from "@/lib/examPrompt";
-import { normalizeTaskVisual, type TaskVisualSpec } from "@/lib/taskVisuals";
+import { findTaskVisual, normalizeTaskVisual, visualFeatureLabels, type TaskVisualSpec } from "@/lib/taskVisuals";
 import { Button, Chip } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { ExamPrompt } from "@/components/ExamPrompt";
@@ -54,8 +54,10 @@ export default function WritingPage() {
   const [editingPrompt, setEditingPrompt] = useState(false);
   const [essay, setEssay] = useState("");
   const [error, setError] = useState("");
+  const [paperError, setPaperError] = useState("");
   const [pending, setPending] = useState(false);
   const [running, setRunning] = useState(false);
+  const [awaitingStart, setAwaitingStart] = useState(false);
   const [remaining, setRemaining] = useState(recommendedMinutes("writing", "task2") * 60);
   const [spellcheck, setSpellcheck] = useState(false);
   const [parentId, setParentId] = useState<string | undefined>();
@@ -71,18 +73,39 @@ export default function WritingPage() {
   const keepClockRef = useRef(false);
   const target = task === "task1" ? 150 : 250;
   const words = wordCount(essay);
+  const liveVisual =
+    paperVisual ||
+    (task === "task1" ? findTaskVisual(prompt, { skill: "writing", task, module }) : null);
+  const checks = writingChecks({
+    text: essay,
+    module,
+    task,
+    prompt,
+    visualLabels: visualFeatureLabels(liveVisual),
+    visual: liveVisual,
+  });
   const minutes = recommendedMinutes("writing", fullPaper ? "full" : task);
 
   function applyPaper(paper: NextPaper, nextModule: "academic" | "general", nextTask: "task1" | "task2") {
     setPrompt(paper.prompt || bank[nextModule][nextTask]);
     setBankItemId(paper.id || undefined);
     setPaperMeta(paper);
-    setPaperVisual(normalizeTaskVisual(paper.visual));
+    setPaperVisual(
+      normalizeTaskVisual(paper.visual) ||
+        findTaskVisual(paper.prompt, { skill: "writing", task: nextTask, module: nextModule }),
+    );
     setEditingPrompt(false);
+    try {
+      const saved = window.sessionStorage.getItem(`nb-write-${paper.id || "local"}-${nextTask}`);
+      setEssay(saved || "");
+    } catch {
+      setEssay("");
+    }
   }
 
   async function loadPaper(nextModule: "academic" | "general", nextTask: "task1" | "task2", excludeId?: string) {
     const seq = ++paperSeq.current;
+    setPaperError("");
     try {
       const paper = await api.nextPrompt("writing", nextTask, nextModule, excludeId);
       if (seq !== paperSeq.current) return;
@@ -92,8 +115,9 @@ export default function WritingPage() {
         applyPaper(paper, nextModule, nextTask);
         return;
       }
-    } catch {
-      /* fall back to the static starter */
+    } catch (err) {
+      if (seq !== paperSeq.current) return;
+      setPaperError(err instanceof Error ? err.message : "Could not load a bank paper");
     }
     if (seq !== paperSeq.current) return;
     setPrompt(bank[nextModule][nextTask]);
@@ -157,20 +181,26 @@ export default function WritingPage() {
           const doneTask1 = Boolean(session.job_ids?.writing_task1);
           const t2 = session.blueprint?.writing_task2_prompt;
           const t1 = session.blueprint?.writing_task1_prompt;
+          const writeKey = `nb_mock_write_${queryMock}`;
+          const storedWrite = Number(window.sessionStorage.getItem(writeKey) || 0);
+          const resume = storedWrite > 0;
+          const writeLeft = resume ? storedWrite : 60 * 60;
           if (doneTask1 && t2 && !queryPrompt) {
             setTask("task2");
             setPrompt(t2);
             promptLocked.current = true;
-            setRemaining(recommendedMinutes("writing", "task2") * 60);
-            setRunning(true);
+            setRemaining(writeLeft);
+            setRunning(resume);
+            setAwaitingStart(!resume);
             return;
           }
           if (t1 && !queryPrompt) {
             setTask("task1");
             setPrompt(t1);
             promptLocked.current = true;
-            setRemaining(recommendedMinutes("writing", "task1") * 60);
-            setRunning(true);
+            setRemaining(writeLeft);
+            setRunning(resume);
+            setAwaitingStart(!resume);
           }
         })
         .catch(() => undefined);
@@ -200,7 +230,11 @@ export default function WritingPage() {
 
   useEffect(() => {
     if (!running) return;
-    const id = window.setInterval(() => setRemaining((value) => Math.max(0, value - 1)), 1000);
+    const id = window.setInterval(() => setRemaining((value) => {
+      const next = Math.max(0, value - 1);
+      if (mockSessionId) window.sessionStorage.setItem(`nb_mock_write_${mockSessionId}`, String(next));
+      return next;
+    }), 1000);
     return () => window.clearInterval(id);
   }, [running]);
 
@@ -212,6 +246,14 @@ export default function WritingPage() {
       void submit();
     }
   }, [remaining, running, pending, words]);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem(`nb-write-${bankItemId || "local"}-${task}`, essay);
+    } catch {
+      /* private mode */
+    }
+  }, [essay, bankItemId, task]);
 
   useEffect(() => {
     const dirty = essay.trim().length > 0;
@@ -237,6 +279,11 @@ export default function WritingPage() {
         study_item_id: studyItemId,
         bank_item_id: bankItemId,
       });
+      try {
+        window.sessionStorage.removeItem(`nb-write-${bankItemId || "local"}-${task}`);
+      } catch {
+        /* private mode */
+      }
       if (mockSessionId) {
         const attachAs = task === "task1" ? "writing_task1" : "writing";
         try {
@@ -250,7 +297,9 @@ export default function WritingPage() {
           setTask("task2");
           setPrompt(next);
           promptLocked.current = true;
-          setRemaining(recommendedMinutes("writing", "task2") * 60);
+          const left = Math.max(0, remaining);
+          window.sessionStorage.setItem(`nb_mock_write_${mockSessionId}`, String(left));
+          setRemaining(left);
           setRunning(true);
           submittedRef.current = false;
           window.history.replaceState(null, "", `/app/writing?mock=${mockSessionId}&task=task2`);
@@ -291,8 +340,16 @@ export default function WritingPage() {
                 ? "Task 1"
                 : "Task 2"
         }
-        lede={`${module === "academic" ? "Academic" : "General Training"} · write at least ${target} words · ${fullPaper ? "60 minutes for both tasks" : `${minutes} minutes`}. ${mockSessionId ? (task === "task1" ? "Task 2 follows this paper." : "Last writing task of the mock.") : fullPaper ? (task === "task1" ? "Task 2 uses the remaining time after you hand this in." : "Last task of this paper.") : paperMeta ? `${paperMeta.completed} done · ${paperMeta.remaining} new papers left in this bank.` : "Practice estimate — not an official IELTS score."}`}
+        lede={`${module === "academic" ? "Academic" : "General Training"} · write at least ${target} words · ${fullPaper ? "60 minutes for both tasks · examiners recommend about 20 minutes for Task 1 and 40 for Task 2" : `${minutes} minutes`}. ${mockSessionId ? (task === "task1" ? "Task 2 follows this paper." : "Last writing task of the mock.") : fullPaper ? (task === "task1" ? "Task 2 uses the remaining time after you hand this in." : "Last task of this paper.") : paperMeta ? `${paperMeta.completed} done · ${paperMeta.remaining} new papers left in this bank.` : "Practice estimate — not an official IELTS score."}`}
       />
+      {paperError && (
+        <p className="error">
+          {paperError} — using a starter prompt.{" "}
+          <button type="button" className="inline-link" onClick={() => void loadPaper(module, fullPaper ? "task1" : task)}>
+            Try again
+          </button>
+        </p>
+      )}
 
       <div className="studio-bar">
         {!mockSessionId && (
@@ -325,7 +382,7 @@ export default function WritingPage() {
         </div>
         )}
         <div className={`timer${remaining <= 0 ? " is-over" : ""}`}>
-          <span className="timer-readout">{formatClock(Math.max(0, remaining))}</span>
+          <span className="timer-readout" aria-live="polite">{formatClock(Math.max(0, remaining))}</span>
           {!mockSessionId && (
           <div className="btn-row">
             <Button variant="ghost" size="sm" onClick={() => setRunning((value) => !value)}>
@@ -346,6 +403,23 @@ export default function WritingPage() {
         </div>
       </div>
 
+      {awaitingStart ? (
+        <div className="card section-gap exam-start">
+          <h2>Ready to start Writing?</h2>
+          <p className="muted">
+            You have 60 minutes for both tasks. You cannot pause. Task 1 is one third of the Writing band; Task 2 is
+            two thirds. Recommended split: 20 minutes then 40.
+          </p>
+          <Button
+            onClick={() => {
+              setAwaitingStart(false);
+              setRunning(true);
+            }}
+          >
+            Start the paper
+          </Button>
+        </div>
+      ) : (
       <div className={showChart ? "exam-stack" : "studio-grid"}>
         <ExamPrompt
           skill="writing"
@@ -389,6 +463,127 @@ export default function WritingPage() {
                   : "Submit for scoring"}
             </Button>
           </div>
+          <ul className="write-checks" aria-live="polite">
+            <li className={checks.underLength ? "is-warn" : words >= target ? "is-ok" : ""}>
+              {target}+ words{checks.underLength ? " — under the exam minimum" : ""}
+            </li>
+            {checks.overview != null && (
+              <li className={checks.overview ? "is-ok" : words > 40 ? "is-warn" : ""}>
+                {checks.overview ? "Overview language detected" : "Academic Task 1 needs a clear overview (no opinion)"}
+              </li>
+            )}
+            {module === "academic" && task === "task1" && checks.missingVisualFeatures.length > 0 && words > 40 && (
+              <li className="is-warn">
+                Mention every category or stage ({checks.missingVisualFeatures.length} still thin)
+              </li>
+            )}
+            {module === "academic" && task === "task1" && checks.inventedFigures.length > 0 && (
+              <li className="is-warn">
+                Use only figures from the chart or diagram ({checks.inventedFigures.slice(0, 3).join(", ")})
+              </li>
+            )}
+            {module === "academic" && task === "task1" && checks.missingChartFigures && (
+              <li className="is-warn">
+                Select and report figures from the chart or table — an overview alone is not enough
+              </li>
+            )}
+            {module === "academic" && task === "task1" && checks.missingChartUnits && (
+              <li className="is-warn">
+                Keep the units with the figures — centimetres, hours, or percent, not bare numbers
+              </li>
+            )}
+            {task === "task1" && words >= 160 && (
+              <li className={checks.weakParagraphs ? "is-warn" : "is-ok"}>
+                {checks.weakParagraphs
+                  ? "Split Task 1 into an overview paragraph and a details paragraph"
+                  : "Paragraphing looks exam-plausible"}
+              </li>
+            )}
+            {module === "academic" && task === "task1" && (
+              <li className={checks.task1PersonalOpinion ? "is-warn" : words > 40 ? "is-ok" : ""}>
+                {checks.task1PersonalOpinion
+                  ? "Academic Task 1 should not include personal opinion"
+                  : "No personal opinion in the data report"}
+              </li>
+            )}
+            {module === "general" && task === "task1" && (
+              <li className={checks.missingBullets.length ? "is-warn" : words > 40 ? "is-ok" : ""}>
+                {checks.missingBullets.length
+                  ? `Cover every letter bullet (${checks.missingBullets.length} may be missing)`
+                  : "Letter bullets look covered"}
+              </li>
+            )}
+            {task === "task2" && (
+              <li className={checks.paragraphs >= 4 ? "is-ok" : words > 80 ? "is-warn" : ""}>
+                {checks.paragraphs >= 4 ? "Four paragraphs" : "Aim for four paragraphs: position, two reasons, close"}
+              </li>
+            )}
+            {task === "task2" && checks.cannedEssay && (
+              <li className="is-warn">Avoid memorised template phrases — answer this question, not a stored essay</li>
+            )}
+            {task === "task2" && checks.weakParagraphs && (
+              <li className="is-warn">An exam-length Task 2 needs clear paragraphs, not one block</li>
+            )}
+            {task === "task2" && checks.hasConclusion === false && (
+              <li className="is-warn">Close with a conclusion that restates your position</li>
+            )}
+            {task === "task2" && checks.colloquialEnglish && (
+              <li className="is-warn">Keep Task 2 formal — avoid spoken forms like gonna or you know</li>
+            )}
+            {task === "task2" && checks.hasExamples === false && (
+              <li className="is-warn">Add a clear example (for example / such as / a study)</li>
+            )}
+            {task === "task2" && checks.twoPartCovered != null && (
+              <li className={checks.twoPartCovered ? "is-ok" : words > 80 ? "is-warn" : ""}>
+                {checks.twoPartCovered
+                  ? /outweigh|advantages and disadvantages/i.test(prompt)
+                    ? "Both sides and a clear outweigh verdict"
+                    : "Both parts of the question look covered"
+                  : /outweigh|advantages and disadvantages/i.test(prompt)
+                    ? "Name both sides and say which outweighs"
+                    : "Two-part question: cover both sides or both tasks"}
+              </li>
+            )}
+            {task === "task2" && checks.hasComplexSyntax === false && (
+              <li className="is-warn">Use some complex sentences (because, although, which)</li>
+            )}
+            {module === "academic" && task === "task1" && checks.hasComparison === false && (
+              <li className="is-warn">Make comparisons where relevant — contrast the main features</li>
+            )}
+            {module === "academic" && task === "task1" && checks.hasProcessSequence === false && (
+              <li className="is-warn">Describe the stages in order — first, then, finally</li>
+            )}
+            {module === "general" && task === "task1" && checks.letterOpened === false && (
+              <li className="is-warn">Open the letter (Dear … or Hi …)</li>
+            )}
+            {module === "general" && task === "task1" && checks.letterSignedOff === false && (
+              <li className="is-warn">Close the letter (Yours sincerely / faithfully, or an informal sign-off)</li>
+            )}
+            {module === "general" && task === "task1" && checks.letterRegisterOk != null && (
+              <li className={checks.letterRegisterOk ? "is-ok" : words > 40 ? "is-warn" : ""}>
+                {checks.letterRegisterOk
+                  ? checks.letterRegisterExpected === "informal"
+                    ? "Informal register looks right for a friend"
+                    : "Formal register looks right for this reader"
+                  : checks.letterRegisterExpected === "informal"
+                    ? "This is a letter to a friend — avoid Dear Sir / Yours faithfully"
+                    : "This reader expects a formal letter — open with purpose, close sincerely"}
+              </li>
+            )}
+            {task === "task2" && checks.offTopic && (
+              <li className="is-warn">The essay looks off-topic for this question</li>
+            )}
+            {task === "task2" && checks.copiedQuestion && (
+              <li className="is-warn">Rewrite the question in your own words — examiners do not award copying</li>
+            )}
+            {task === "task2" && checks.opinionPresent != null && (
+              <li className={checks.opinionPresent ? "is-ok" : words > 80 ? "is-warn" : ""}>
+                {checks.opinionPresent
+                  ? "A personal position is visible"
+                  : "Opinion essay: say how far you agree"}
+              </li>
+            )}
+          </ul>
           {words > 0 && words < target && (
             <p className="muted">The exam expects at least {target} words. You can still submit, but the Task score may be limited.</p>
           )}
@@ -408,6 +603,7 @@ export default function WritingPage() {
           {error && <p className="error">{error}</p>}
         </div>
       </div>
+      )}
     </div>
   );
 }

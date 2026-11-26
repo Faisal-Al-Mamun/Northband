@@ -15,6 +15,7 @@ from app.agents.verify import quote_in_source, verify_specialist
 from app.eval.gold_set import GOLD_SPEAKING, GOLD_WRITING
 from app.llm.mock_responses import mock_json_for_agent
 from app.schemas.agents import GrammarAgentOutput, SpeakingAgentOutput, WritingAgentOutput
+from app.scoring.bands import mean_band
 
 WRITING_KEYS = ("task_response", "coherence", "lexical", "grammar")
 SPEAKING_KEYS = ("fluency", "lexical", "grammar", "pronunciation")
@@ -70,7 +71,18 @@ def _eval_sample(
             verified.get("evidence_quote_dropped") or 0
         ),
         "grammar_schema_valid": True,
+        "human_overall": sample.get("human_overall"),
+        "mock_overall": _mock_overall(verified, keys),
     }
+
+
+def _mock_overall(analysis: dict[str, Any], keys: tuple[str, ...]) -> float | None:
+    bands = []
+    for key in keys:
+        band = (analysis.get(key) or {}).get("proposed_band")
+        if isinstance(band, (int, float)):
+            bands.append(float(band))
+    return mean_band(bands) if bands else None
 
 
 def run_offline_eval() -> dict[str, Any]:
@@ -99,6 +111,11 @@ def run_offline_eval() -> dict[str, Any]:
         )
 
     hit_rates = [float(row["quote_hit_rate"]) for row in rows if row.get("quote_hit_rate") is not None]
+    labelled = [
+        abs(float(row["mock_overall"]) - float(row["human_overall"]))
+        for row in rows
+        if row.get("mock_overall") is not None and row.get("human_overall") is not None
+    ]
     return {
         "samples": len(rows),
         "schema_valid_rate": 1.0 if rows and all(row["schema_valid"] for row in rows) else 0.0,
@@ -110,6 +127,8 @@ def run_offline_eval() -> dict[str, Any]:
         "must_quotes_present_rate": (
             sum(1 for row in rows if row["must_quotes_present"]) / len(rows) if rows else 0.0
         ),
+        "human_labelled": len(labelled),
+        "mock_vs_human_mae": round(sum(labelled) / len(labelled), 3) if labelled else None,
         "rows": rows,
     }
 

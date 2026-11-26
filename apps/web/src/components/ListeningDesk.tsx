@@ -175,7 +175,7 @@ export function ListeningDesk({
             {current?.accent ? ` · ${current.accent}` : ""}
           </p>
         </div>
-        <span className="timer-readout">{formatClock(Math.max(0, remaining))}</span>
+        <span className="timer-readout" aria-live="polite">{formatClock(Math.max(0, remaining))}</span>
       </div>
 
       {phase === "preparing" && (
@@ -202,7 +202,7 @@ export function ListeningDesk({
 
       {phase === "preview" && current && (
         <div className="listen-instructions">
-          <p className="elapsed">{formatClock(previewLeft)}</p>
+          <p className="elapsed" aria-live="polite">{formatClock(previewLeft)}</p>
           <p>
             Look at questions{" "}
             {detail.questions.filter((question) => question.audio_asset_id === current.id).length
@@ -212,9 +212,11 @@ export function ListeningDesk({
               : "for this section"}
             . The recording starts automatically.
           </p>
-          <Button size="sm" variant="secondary" onClick={() => playAt(index)}>
-            Skip wait and play
-          </Button>
+          {!exam && (
+            <Button size="sm" variant="secondary" onClick={() => playAt(index)}>
+              Skip wait and play
+            </Button>
+          )}
         </div>
       )}
 

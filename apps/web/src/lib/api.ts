@@ -13,7 +13,10 @@ import type {
   User,
 } from "./types";
 
-const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+const API =
+  process.env.NEXT_PUBLIC_API_URL === "same-origin"
+    ? "/backend"
+    : process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -43,7 +46,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   }
   const auth = getToken();
   if (auth) headers.set("Authorization", `Bearer ${auth}`);
-  const res = await fetch(`${API}${path}`, { ...init, headers });
+  const res = await fetch(`${API}${path}`, { ...init, headers, credentials: "include" });
   if (!res.ok) {
     let detail: unknown = res.statusText;
     try {
@@ -63,6 +66,7 @@ export async function fetchAuthedBlobUrl(path: string): Promise<string> {
   const auth = getToken();
   const res = await fetch(`${API}${path}`, {
     headers: auth ? { Authorization: `Bearer ${auth}` } : {},
+    credentials: "include",
   });
   if (!res.ok) throw new Error("Could not load audio");
   const type = (res.headers.get("content-type") || "audio/wav").split(";")[0];
@@ -82,9 +86,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify(body),
     }),
+  logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; message: string; reset_token?: string | null }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, new_password: string) =>
+    request<{ access_token: string; user: User }>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, new_password }),
+    }),
   me: () => request<User>("/auth/me"),
-  updateMe: (body: Partial<Pick<User, "display_name" | "target_band" | "preferred_module">>) =>
-    request<User>("/auth/me", { method: "PATCH", body: JSON.stringify(body) }),
+  updateMe: (
+    body: Partial<Pick<User, "display_name" | "target_band" | "preferred_module" | "exam_date">> & {
+      current_password?: string;
+      new_password?: string;
+    },
+  ) => request<User>("/auth/me", { method: "PATCH", body: JSON.stringify(body) }),
   createWriting: (body: {
     module: string;
     task: string;
@@ -171,6 +190,10 @@ export const api = {
   },
   startMock: (body: { module: string; blueprint_id?: string }) =>
     request<MockSession>("/mocks/sessions", { method: "POST", body: JSON.stringify(body) }),
+  listMocks: (status?: string) => {
+    const q = status ? `?status=${encodeURIComponent(status)}` : "";
+    return request<MockSession[]>(`/mocks/sessions${q}`);
+  },
   getMock: (id: string) => request<MockSession>(`/mocks/sessions/${id}`),
   attachMockJob: (sessionId: string, skill: string, jobId: string) =>
     request<MockSession>(`/mocks/sessions/${sessionId}/attach/${skill}?job_id=${encodeURIComponent(jobId)}`, {

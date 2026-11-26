@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { api, setToken } from "@/lib/api";
 import type { User } from "@/lib/types";
 import { Button, Brand } from "@/components/ui/Button";
-import { IconAttempts, IconHome, IconListen, IconMock, IconProgress, IconRead, IconSettings, IconSpeak, IconWrite } from "@/components/ui/Icons";
+import { IconAttempts, IconCoach, IconHome, IconListen, IconMock, IconProgress, IconRead, IconSettings, IconSpeak, IconWrite } from "@/components/ui/Icons";
+import { StudioErrorBoundary } from "@/components/StudioErrorBoundary";
 
 const groups = [
   {
@@ -18,6 +19,7 @@ const groups = [
       { href: "/app/writing", label: "Writing", icon: IconWrite },
       { href: "/app/speaking", label: "Speaking", icon: IconSpeak },
       { href: "/app/mock", label: "Full mock", icon: IconMock },
+      { href: "/app/coach", label: "Coach", icon: IconCoach },
     ],
   },
   {
@@ -30,11 +32,11 @@ const groups = [
 ];
 
 const tabs = [
-  { href: "/app", label: "Home", icon: IconHome },
   { href: "/app/listening", label: "Listen", icon: IconListen },
   { href: "/app/reading", label: "Read", icon: IconRead },
   { href: "/app/writing", label: "Write", icon: IconWrite },
   { href: "/app/speaking", label: "Speak", icon: IconSpeak },
+  { href: "/app/mock", label: "Mock", icon: IconMock },
 ];
 
 function active(pathname: string, href: string) {
@@ -68,6 +70,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   function logout() {
+    void api.logout().catch(() => undefined);
     setToken(null);
     router.replace("/");
   }
@@ -123,9 +126,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <IconSettings />
           </Link>
         </header>
-        <div className="main" id="main">
-          <div className="canvas">{children}</div>
-        </div>
+        <main className="main" id="main">
+          <div className="canvas">
+            <StudioErrorBoundary>{children}</StudioErrorBoundary>
+          </div>
+        </main>
       </div>
       <nav className="bottom-nav" aria-label="Primary">
         {tabs.map((tab) => (

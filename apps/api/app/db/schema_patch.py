@@ -11,6 +11,7 @@ STATEMENTS = (
     "ALTER TABLE study_plan_items ADD COLUMN IF NOT EXISTS drill_prompt TEXT",
     "ALTER TABLE study_plan_items ADD COLUMN IF NOT EXISTS drill_task VARCHAR(20)",
     "ALTER TABLE study_plan_items ADD COLUMN IF NOT EXISTS drill_skill VARCHAR(20)",
+    "ALTER TABLE users ADD COLUMN IF NOT EXISTS exam_date VARCHAR(32)",
 )
 
 

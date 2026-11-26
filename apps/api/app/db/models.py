@@ -22,6 +22,7 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(120))
     target_band: Mapped[float | None] = mapped_column(Float, nullable=True)
     preferred_module: Mapped[str] = mapped_column(String(20), default="academic")
+    exam_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
     coach_profile: Mapped[dict[str, Any]] = mapped_column(JSONB, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

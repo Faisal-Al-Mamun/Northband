@@ -70,6 +70,7 @@ class SkillBreakdown(BaseModel):
     average_band: float | None
     attempt_count: int
     latest_band: float | None
+    recency_band: float | None = None
 
 
 class ProgressSummary(BaseModel):
@@ -83,6 +84,11 @@ class ProgressSummary(BaseModel):
     overall_confidence: float | None = None
     missing_skills: list[str] = []
     type_accuracy: dict[str, Any] = {}
+    exam_date: str | None = None
+    days_to_exam: int | None = None
+    weekly_plan: list[dict[str, Any]] = []
+    weakest_skill: str | None = None
+    weakest_qtype: str | None = None
 
 
 class StudyPlanItemOut(BaseModel):

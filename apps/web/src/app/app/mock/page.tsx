@@ -3,11 +3,13 @@
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import type { MockBlueprint, MockSession } from "@/lib/types";
-import { moduleLabel, skillLabel, statusLabel } from "@/lib/labels";
+import { formatClock, moduleLabel, skillLabel, statusLabel } from "@/lib/labels";
 import { Button, Chip } from "@/components/ui/Button";
 import { ErrorCard, PageHeader, PageSkeleton } from "@/components/ui/PageHeader";
 
 const ORDER = ["listening", "reading", "writing", "speaking"] as const;
+const MOCK_LEDE =
+  "Sit the papers in order: Listening, Reading, Writing (Task 1 then Task 2), then Speaking. Writing overall weights Task 1 as one third and Task 2 as two thirds, then half-bands. Overall is the mean of the four skills, rounded to the nearest 0.5. Practice estimate only.";
 
 export default function MockPage() {
   const [module, setModule] = useState<"academic" | "general">("academic");
@@ -16,23 +18,43 @@ export default function MockPage() {
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [elapsed, setElapsed] = useState(0);
+  const [clockOn, setClockOn] = useState(false);
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
+    const saved = window.localStorage.getItem("nb-mock-active");
+    setLoading(true);
     api
       .me()
       .then((profile) => {
         setModule(profile.preferred_module);
       })
       .catch(() => undefined)
+      .then(() => api.listMocks("in_progress"))
+      .then((rows) => {
+        if (rows[0]) {
+          window.localStorage.setItem("nb-mock-active", rows[0].id);
+          return rows[0];
+        }
+        return saved ? api.getMock(saved) : null;
+      })
+      .then((active) => {
+        if (active) setSession(active);
+      })
+      .catch(() => {
+        window.localStorage.removeItem("nb-mock-active");
+      })
       .finally(() => setLoading(false));
-  }, []);
+  }, [reloadToken]);
 
   useEffect(() => {
+    setError("");
     api
       .listMockBlueprints(module)
       .then(setBlueprints)
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load blueprints"));
-  }, [module]);
+  }, [module, reloadToken]);
 
   async function start(blueprintId?: string) {
     setPending(true);
@@ -40,11 +62,43 @@ export default function MockPage() {
     try {
       const next = await api.startMock({ module, blueprint_id: blueprintId });
       setSession(next);
+      window.localStorage.setItem("nb-mock-active", next.id);
+      window.sessionStorage.removeItem(`nb_mock_start_${next.id}`);
+      setElapsed(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not start mock");
     } finally {
       setPending(false);
     }
+  }
+
+  useEffect(() => {
+    if (!session) return;
+    const apiStart = session.job_ids?._started_at
+      ? Date.parse(String(session.job_ids._started_at))
+      : NaN;
+    const storedRaw = window.sessionStorage.getItem(`nb_mock_start_${session.id}`);
+    const stored = Number.isFinite(apiStart) ? apiStart : storedRaw ? Number(storedRaw) : NaN;
+    if (!Number.isFinite(stored)) {
+      setElapsed(0);
+      setClockOn(false);
+      return;
+    }
+    setClockOn(true);
+    const tick = () => setElapsed(Math.max(0, Math.floor((Date.now() - stored) / 1000)));
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [session?.id]);
+
+  function beginSkill(skill: string) {
+    if (!session) return;
+    if (!window.sessionStorage.getItem(`nb_mock_start_${session.id}`)) {
+      window.sessionStorage.setItem(`nb_mock_start_${session.id}`, String(Date.now()));
+      setElapsed(0);
+      setClockOn(true);
+    }
+    window.location.assign(hrefFor(skill));
   }
 
   async function refresh() {
@@ -53,11 +107,21 @@ export default function MockPage() {
     setSession(next);
   }
 
-  if (loading) return <PageSkeleton />;
+  if (loading) {
+    return (
+      <div className="section-gap">
+        <PageHeader eyebrow="Full mock" title="Four-skill mock" lede={MOCK_LEDE} />
+        <PageSkeleton />
+      </div>
+    );
+  }
   if (error && !blueprints.length) {
     return (
       <ErrorCard message={error}>
-        <Button href="/app">Home</Button>
+        <Button onClick={() => setReloadToken((value) => value + 1)}>Try again</Button>
+        <Button href="/app" variant="secondary">
+          Home
+        </Button>
       </ErrorCard>
     );
   }
@@ -79,11 +143,7 @@ export default function MockPage() {
 
   return (
     <div className="section-gap">
-      <PageHeader
-        eyebrow="Full mock"
-        title="Four-skill mock"
-        lede="Sit the papers in order: Listening, Reading, Writing (Task 1 then Task 2), then Speaking. Writing overall weights Task 1 as one third and Task 2 as two thirds, then half-bands. Overall is the mean of the four skills, rounded to the nearest 0.5. Practice estimate only."
-      />
+      <PageHeader eyebrow="Full mock" title="Four-skill mock" lede={MOCK_LEDE} />
 
       {!session && (
       <div className="chip-row">
@@ -128,6 +188,11 @@ export default function MockPage() {
             <p className="muted">
               Status: {statusLabel(session.status)} · current: {current === "done" ? "Complete" : skillLabel(current)}
             </p>
+            <p className="timer-readout" aria-live="polite">
+              {clockOn
+                ? `Mock clock ${formatClock(elapsed)} elapsed · official shape ~2h 45m (L 30 + R 60 + W 60 + S 14)`
+                : "Clock starts when you begin Listening. Official shape ~2h 45m (L 30 + R 60 + W 60 + S 14)."}
+            </p>
             {session.overall_band != null && (
               <p>
                 Overall estimate <strong>{session.overall_band.toFixed(1)}</strong>
@@ -166,14 +231,20 @@ export default function MockPage() {
                         : ""}
                   </p>
                   <div className="btn-row">
-                    <Button
-                      href={locked ? undefined : hrefFor(skill)}
-                      variant={isCurrent ? "primary" : "secondary"}
-                      size="sm"
-                      disabled={locked}
-                    >
-                      {done && !isCurrent ? "Review paper" : isCurrent ? "Start" : "Open"}
-                    </Button>
+                    {done && !isCurrent ? (
+                      <Button href={hrefFor(skill)} variant="secondary" size="sm">
+                        Review paper
+                      </Button>
+                    ) : (
+                      <Button
+                        onClick={() => beginSkill(skill)}
+                        variant={isCurrent ? "primary" : "secondary"}
+                        size="sm"
+                        disabled={locked}
+                      >
+                        {isCurrent ? "Start" : "Open"}
+                      </Button>
+                    )}
                     {jobId && (
                       <Button href={`/app/results/${jobId}`} variant="ghost" size="sm">
                         Results

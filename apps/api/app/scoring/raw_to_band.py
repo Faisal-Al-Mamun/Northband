@@ -99,6 +99,16 @@ def table_for_skill(skill: str, module: str) -> str:
     return "reading_academic_v1"
 
 
+def recency_weighted_band(bands: list[float]) -> float | None:
+    """Newer sits count more. Last item is the most recent."""
+    if not bands:
+        return None
+    weights = [0.5 ** (len(bands) - 1 - index) for index in range(len(bands))]
+    total = sum(weights) or 1
+    raw = sum(band * weight for band, weight in zip(bands, weights, strict=True)) / total
+    return round_half_band(raw)
+
+
 def overall_ielts_band(skill_bands: dict[str, float | None]) -> dict[str, Any]:
     present = {k: float(v) for k, v in skill_bands.items() if v is not None}
     missing = [s for s in ("listening", "reading", "writing", "speaking") if s not in present]

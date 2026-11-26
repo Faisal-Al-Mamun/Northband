@@ -120,6 +120,20 @@ Seed after the API is healthy:
 
 Login: `demo@northband.app` / `demo12345` (display name Amina Rahman, target 7.0 Academic). Re-running user seed is a no-op if the email exists.
 
+Studio smoke (against the running stack). Host Node is optional — the Playwright Docker image works on Windows:
+
+```bash
+npm install
+npx playwright install chromium
+npm run test:e2e
+```
+
+Or, from a machine without Node:
+
+```bash
+docker run --rm --ipc=host --add-host=host.docker.internal:host-gateway -v "${PWD}:/work" -w /work -e PLAYWRIGHT_BASE_URL=http://host.docker.internal:3000 -e PLAYWRIGHT_API_URL=http://host.docker.internal:8000 -e CI=1 mcr.microsoft.com/playwright:v1.56.1-noble bash -lc "npm install && npx playwright test"
+```
+
 API and worker mount `./apps/api` for live reload (polling enabled for Docker Desktop). Uploads persist in the `uploads` named volume; Postgres in `pgdata`; HuggingFace weights in `hfcache`.
 
 ## 3. Run locally (host mode)

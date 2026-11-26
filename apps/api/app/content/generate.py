@@ -25,7 +25,7 @@ BANK_SYSTEM = """You write original IELTS-style practice papers for a test-prep 
 Rules:
 - Invent new topics. Do not copy Cambridge, British Council, IDP, or any real exam paper.
 - Do not reuse famous stock prompts (community service in high schools, crime/prison, unpaid internships) unless the user request forces a different angle.
-- Match official task types: Academic Task 1 (chart/table), Academic/GT Task 2 (essay), GT Task 1 (letter), Speaking Parts 1–3.
+- Match official task types: Academic Task 1 (chart/table/map/process), Academic/GT Task 2 (essay), GT Task 1 (letter), Speaking Parts 1–3 with three familiar Part 1 topics.
 - Keep language exam-like, clear, and specific.
 - For Academic Task 1 include a small invented data table in `topic` (numbers that add up sensibly) AND a `visual` object.
 - Return JSON only.
@@ -69,7 +69,7 @@ def _slug(prefix: str, title: str, user_id: UUID) -> str:
 def _visual_payload(visual: GeneratedVisual | None) -> dict[str, Any] | None:
     if visual is None or not visual.rows or not visual.series:
         return None
-    kind = visual.kind if visual.kind in {"line", "bar", "pie"} else "bar"
+    kind = visual.kind if visual.kind in {"line", "bar", "pie", "table", "map", "process", "combo"} else "bar"
     return {
         "id": f"gen-{uuid4().hex[:8]}",
         "kind": kind,

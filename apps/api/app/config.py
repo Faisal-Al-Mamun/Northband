@@ -51,9 +51,16 @@ class Settings(BaseSettings):
     agent_coach: str = ""
     agent_bank: str = ""
 
-    # Listening TTS: pocket (Kyutai Pocket TTS) → macOS say. Never use sine tones.
+    # Listening TTS: pocket → macOS say → Windows SAPI. Never use sine tones.
     tts_engine: str = "auto"
     tts_warmup_on_start: bool = True
+
+    app_public_url: str = "http://localhost:3000"
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
 
     @property
     def is_production(self) -> bool:

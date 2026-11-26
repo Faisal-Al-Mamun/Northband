@@ -4,10 +4,12 @@ from __future__ import annotations
 
 WRITING_TASK_RESPONSE = """
 Task Response / Task Achievement (0.5 steps):
+4: Attempts the task but coverage is incomplete; position is unclear; ideas are limited and poorly organised.
 5: Addresses the task only partially; format may be inappropriate; position unclear; ideas limited and repetitive.
 6: Addresses all parts though some are more fully covered; relevant position; ideas are generally extended but may be unclear in places.
 7: Addresses all parts; clear position throughout; ideas extended, supported, and generally relevant; Academic T1 has a clear overview.
 8: All parts fully and appropriately addressed; well-developed, relevant ideas; Academic T1 selects and groups key features with a clear overview; GT T1 covers purpose, tone, and all bullets.
+9: Fully addresses all parts with insight; a fully developed, relevant position; Academic T1 has a precise overview and no irrelevance.
 """.strip()
 
 WRITING_COHERENCE = """
@@ -64,7 +66,7 @@ Pronunciation:
 6: Can be understood throughout; mispronunciation of individual words or sounds reduces clarity at times.
 7: Easy to understand; some L1 influence; positive features of chunking, stress, and intonation.
 8: Easy to understand throughout; flexible use of features; L1 influence minimally affects intelligibility.
-If input is text-only, treat this as a proxy from spelling, self-corrections, and phonetic difficulty — say so, and do not claim acoustic evidence.
+Pronunciation is always a proxy here: even with audio, scoring uses the transcript, speech rate, and fillers — not phonemes, stress, or intonation. Say so. Do not claim you heard the candidate.
 """.strip()
 
 TASK_NOTES = """

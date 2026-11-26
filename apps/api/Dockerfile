@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential libpq-dev ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt .
+COPY requirements.txt requirements-base.txt requirements-speech.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .

@@ -87,6 +87,16 @@ export function IconListen(props: Props) {
   );
 }
 
+export function IconCoach(props: Props) {
+  return svg(
+    props,
+    <>
+      <path d="M6 18.5 12 4.5 18 18.5" />
+      <path d="M8.2 13.5h7.6" />
+    </>,
+  );
+}
+
 export function IconMock(props: Props) {
   return svg(
     props,

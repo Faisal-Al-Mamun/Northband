@@ -4,7 +4,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
 import type { EvaluationDetail, RevisionResult } from "@/lib/types";
-import { attemptTitle, bandMeaning, criterionShort, drillHref, qtypeLabel, shortDate, skillLabel, stageLabel } from "@/lib/labels";
+import { attemptTitle, bandMeaning, criterionDescriptor, criterionShort, drillHref, qtypeLabel, shortDate, skillLabel, stageLabel } from "@/lib/labels";
 import { Button, Tab } from "@/components/ui/Button";
 import { CriteriaBars, CriteriaRadar } from "@/components/charts/CriteriaCharts";
 import { ErrorCard, PageSkeleton } from "@/components/ui/PageHeader";
@@ -15,6 +15,8 @@ export default function ResultsPage() {
   const params = usePathnameId();
   const [item, setItem] = useState<EvaluationDetail | null>(null);
   const [error, setError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
   const [tab, setTab] = useState<"score" | "feedback" | "language" | "text" | "answers">("score");
   const [elapsed, setElapsed] = useState(0);
   const [revising, setRevising] = useState(false);
@@ -38,7 +40,7 @@ export default function ResultsPage() {
     return () => {
       active = false;
     };
-  }, [params]);
+  }, [params, reloadToken]);
 
   useEffect(() => {
     if (!item || (item.status !== "queued" && item.status !== "running")) return;
@@ -53,6 +55,7 @@ export default function ResultsPage() {
   if (error) {
     return (
       <ErrorCard message={error}>
+        <Button onClick={() => setReloadToken((value) => value + 1)}>Try again</Button>
         <Button href="/app" variant="secondary">
           Home
         </Button>
@@ -83,13 +86,13 @@ export default function ResultsPage() {
 
   async function onRevise() {
     setRevising(true);
-    setError("");
+    setActionError("");
     try {
       const result = await api.reviseEvaluation(params);
       setRevision(result);
       setTab("text");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not rewrite a span");
+      setActionError(err instanceof Error ? err.message : "Could not rewrite a span");
     } finally {
       setRevising(false);
     }
@@ -118,6 +121,11 @@ export default function ResultsPage() {
           ) : (
             <p className="muted">{waiting ? stageLabel(item.stage) || "Scoring in progress" : "No band yet"}</p>
           )}
+        </div>
+        <div className="btn-row print-actions">
+          <Button variant="secondary" size="sm" onClick={() => window.print()}>
+            Print report
+          </Button>
         </div>
       </div>
 
@@ -169,9 +177,44 @@ export default function ResultsPage() {
           )}
           {tools.linker_count != null && <span>{tools.linker_count} linking phrases</span>}
           {tools.overview_present === false && <span>No overview detected</span>}
-          {tools.words_per_minute != null && <span>{Math.round(tools.words_per_minute)} words/min</span>}
+          {tools.words_per_minute != null && (
+            <span>
+              {Math.round(tools.words_per_minute)} words/min
+              {tools.speech_rate_band ? ` · ${tools.speech_rate_band}` : ""}
+            </span>
+          )}
           {tools.duration_seconds != null && <span>{Math.round(tools.duration_seconds)}s spoken</span>}
-          {tools.pronunciation_is_proxy && <span>Pronunciation is a text proxy</span>}
+          {tools.filler_per_100_words != null && tools.filler_per_100_words > 0 && (
+            <span>{tools.filler_per_100_words} fillers / 100 words</span>
+          )}
+          {tools.acoustic_silence_ratio != null && (
+            <span>{Math.round(tools.acoustic_silence_ratio * 100)}% quiet frames in the recording</span>
+          )}
+          {tools.acoustic_pause_count != null && tools.acoustic_pause_count > 0 && (
+            <span>
+              {tools.acoustic_pause_count} pauses over 0.2s
+              {tools.acoustic_long_pause_count ? ` · ${tools.acoustic_long_pause_count} over 0.5s` : ""}
+              {tools.acoustic_energy_cv != null ? ` · energy variation ${tools.acoustic_energy_cv.toFixed(2)}` : ""}
+            </span>
+          )}
+          {tools.acoustic_f0_hz != null && tools.acoustic_f0_hz > 0 && (
+            <span>
+              Pitch about {Math.round(tools.acoustic_f0_hz)} Hz
+              {tools.acoustic_voiced_ratio != null
+                ? ` · ${Math.round(tools.acoustic_voiced_ratio * 100)}% voiced frames`
+                : ""}
+            </span>
+          )}
+          {tools.phone_coverage != null && (
+            <span>{Math.round(tools.phone_coverage * 100)}% prompt-phone coverage (grapheme proxy)</span>
+          )}
+          {(tools.pronunciation_is_proxy || item.skill === "speaking") && (
+            <span>
+              {tools.pronunciation_has_audio
+                ? "Pronunciation uses WAV pitch, voicing and energy plus a grapheme-to-phoneme proxy — not a trained phoneme ASR"
+                : "Pronunciation is a transcript grapheme-to-phoneme proxy — not an acoustic score"}
+            </span>
+          )}
         </div>
       )}
 
@@ -255,6 +298,9 @@ export default function ResultsPage() {
                       </strong>
                       {" — "}
                       {row.rationale}
+                      {criterionDescriptor(row.criterion, row.band)
+                        ? ` Public descriptor: ${criterionDescriptor(row.criterion, row.band)}`
+                        : ""}
                     </p>
                   ))}
                 </div>
@@ -329,6 +375,26 @@ export default function ResultsPage() {
 
           {tab === "answers" && objective && (
             <div className="card section-gap">
+              {objective.per_item && objective.per_item.length > 0 && (
+                <div>
+                  <h2>Answer sheet</h2>
+                  <p className="muted">
+                    {objective.earned_marks}/{objective.max_marks} marks · green is correct, red is missed
+                  </p>
+                  <div className="sheet-grid" role="list">
+                    {objective.per_item.map((row) => (
+                      <span
+                        key={row.question_id}
+                        className={`sheet-cell${row.correct ? " is-ok" : " is-miss"}`}
+                        role="listitem"
+                        title={`Q${row.number}: ${row.correct ? "correct" : "missed"}`}
+                      >
+                        {row.number}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
               <h2>Missed items</h2>
               {(objective.explanations || []).length === 0 ? (
                 <p className="muted">No explanations — either all correct or coach still finishing.</p>
@@ -346,6 +412,9 @@ export default function ResultsPage() {
                       <p className="muted">
                         You answered {displayAnswer(itemRow.given, itemRow.qtype)} · key{" "}
                         {displayAnswer(itemRow.canonical, itemRow.qtype)}
+                        {itemRow.details?.reason === "word_limit"
+                          ? ` · over the ${itemRow.details.limit ?? ""}-word limit`
+                          : ""}
                       </p>
                     )}
                     <p>{row.explanation}</p>
@@ -359,7 +428,37 @@ export default function ResultsPage() {
 
           {tab === "language" && grammar && (
             <div className="card section-gap">
+              {item.skill === "speaking" && (
+                <div className="pron-banner">
+                  <strong>Pronunciation is a proxy.</strong>
+                  <p className="muted">
+                    Northband transcribes your audio, then scores fluency, lexis, grammar, and a pronunciation
+                    estimate from the transcript, speech rate, and fillers. It cannot hear stress or intonation.
+                    Treat Pron as practice guidance, not an examiner mark.
+                  </p>
+                </div>
+              )}
               <p>{grammar.lexical_range_notes}</p>
+              {(grammar.recurring_patterns || []).length > 0 && (
+                <div>
+                  <h3>Recurring patterns</h3>
+                  {grammar.recurring_patterns.map((pattern) => (
+                    <span className="vocab-chip" key={pattern}>
+                      {pattern}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {(grammar.vocabulary_upgrades || []).length > 0 && (
+                <div>
+                  <h3>Vocabulary upgrades</h3>
+                  {grammar.vocabulary_upgrades.map((itemUpgrade) => (
+                    <span className="vocab-chip" key={itemUpgrade}>
+                      {itemUpgrade}
+                    </span>
+                  ))}
+                </div>
+              )}
               {grammar.issues.map((issue) => (
                 <div className="issue-card" key={`${issue.span}-${issue.issue_type}`}>
                   <strong>
@@ -372,6 +471,12 @@ export default function ResultsPage() {
                   <p className="muted">{issue.explanation}</p>
                 </div>
               ))}
+              {item.report?.model_answer && (
+                <div>
+                  <h3>Band 7 model answer</h3>
+                  <p className="answer-block">{item.report.model_answer}</p>
+                </div>
+              )}
             </div>
           )}
 
@@ -402,6 +507,17 @@ export default function ResultsPage() {
               )}
               {isObjective && objective?.per_item ? (
                 <div className="review-list">
+                  <div className="sheet-grid" role="list" aria-label="Answer sheet">
+                    {objective.per_item.map((row) => (
+                      <span
+                        key={`sheet-${row.question_id}`}
+                        className={`sheet-cell${row.correct ? " is-ok" : " is-miss"}`}
+                        role="listitem"
+                      >
+                        {row.number}
+                      </span>
+                    ))}
+                  </div>
                   <div className="chip-row">
                     <Tab selected={reviewFilter === "all"} onClick={() => setReviewFilter("all")}>
                       All
@@ -429,6 +545,9 @@ export default function ResultsPage() {
                         <p>
                           You answered <strong>{displayAnswer(row.given, row.qtype)}</strong>
                           {row.correct ? "" : ` · key ${displayAnswer(row.canonical, row.qtype)}`}
+                          {row.details?.reason === "word_limit"
+                            ? ` · over the ${row.details.limit ?? ""}-word limit (automatic zero)`
+                            : ""}
                         </p>
                         <p className="muted">{row.qtype ? qtypeLabel(row.qtype) : ""}</p>
                         {tip?.explanation && <p className="muted">{tip.explanation}</p>}
@@ -464,6 +583,7 @@ export default function ResultsPage() {
             </details>
           )}
 
+          {actionError && <p className="error">{actionError}</p>}
           <div className="btn-row">
             <Button href={again}>Next unused paper</Button>
             <Button href={retryHref} variant="secondary">

@@ -4,10 +4,34 @@ import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
 import type { ContentQuestion, ContentSetDetail, ContentSetSummary, NextSet } from "@/lib/types";
-import { formatClock, moduleLabel, qtypeInstruction, qtypeLabel } from "@/lib/labels";
+import { answerAllowsNumber, formatClock, matchesDrill, moduleLabel, qtypeInstruction, qtypeLabel, wordCount } from "@/lib/labels";
+import { unansweredFrom as nextUnanswered } from "@/lib/examNav";
 import { Button, Chip } from "@/components/ui/Button";
 import { EmptyState, ErrorCard, PageHeader, PageSkeleton } from "@/components/ui/PageHeader";
 import { ListeningDesk } from "@/components/ListeningDesk";
+import {
+  ExamDiagram,
+  ExamFlow,
+  ExamForm,
+  ExamFormRow,
+  ExamMap,
+  ExamNotes,
+  ExamNotesRow,
+  ExamTableFrame,
+  asString,
+  clusterItems,
+  isFilled,
+  uniqueMatching,
+  usedChoices,
+  type AnswerValue,
+  type DiagramSpec,
+  type FlowSpec,
+  type FormSpec,
+  type NotesSpec,
+  type MapPlace,
+  type MapSpec,
+  type TableSpec,
+} from "@/components/exam/QuestionTypes";
 
 type Mode = "exam" | "practice";
 
@@ -31,9 +55,19 @@ function storedAnswer(qtype: string, letter: string, text: string) {
 function isChoiceQuestion(qtype: string, choices: string[]) {
   return (
     choices.length > 0 ||
-    ["mcq", "tfng", "ynng", "matching", "matching_headings", "matching_features", "matching_information"].includes(
-      qtype,
-    )
+    [
+      "mcq",
+      "mcq_multi",
+      "tfng",
+      "ynng",
+      "matching",
+      "matching_headings",
+      "matching_features",
+      "matching_information",
+      "matching_sentence_endings",
+      "diagram_label",
+      "map_label",
+    ].includes(qtype)
   );
 }
 
@@ -41,14 +75,23 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function StemText({ stem, blank }: { stem: string; blank?: ReactNode }) {
+function StemText({
+  stem,
+  blank,
+  mark,
+}: {
+  stem: string;
+  blank?: ReactNode;
+  mark?: (text: string) => ReactNode;
+}) {
+  const paint = mark || ((text: string) => text);
   const parts = stem.split(/_{2,}/);
-  if (parts.length === 1) return <>{stem}</>;
+  if (parts.length === 1) return <>{paint(stem)}</>;
   return (
     <>
       {parts.map((part, index) => (
         <Fragment key={`${part}-${index}`}>
-          {part}
+          {paint(part)}
           {index < parts.length - 1 &&
             (blank ?? <span className="blank-gap" aria-label="blank" />)}
         </Fragment>
@@ -61,8 +104,9 @@ function hasInlineBlank(stem: string) {
   return /_{2,}/.test(stem);
 }
 
-function wordLimitLabel(limit: number) {
-  return `${limit} word${limit === 1 ? "" : "s"} max`;
+function wordLimitLabel(limit: number, qtype: string) {
+  const base = `${limit} word${limit === 1 ? "" : "s"} max`;
+  return answerAllowsNumber(qtype) ? `${base} and/or a number` : base;
 }
 
 function groupQuestions(questions: ContentQuestion[]) {
@@ -90,14 +134,17 @@ function AnswerInput({
   onChange,
   locked,
   compact = false,
+  taken = new Set(),
 }: {
   question: ContentQuestion;
-  value: string;
-  onChange: (next: string) => void;
+  value: AnswerValue;
+  onChange: (next: AnswerValue) => void;
   locked: boolean;
   compact?: boolean;
+  taken?: Set<string>;
 }) {
   const choices = question.options?.choices || [];
+  const textValue = asString(value);
   if (isChoiceQuestion(question.qtype, choices)) {
     const options =
       choices.length > 0
@@ -105,76 +152,146 @@ function AnswerInput({
         : question.qtype === "ynng"
           ? ["Yes", "No", "Not Given"]
           : ["True", "False", "Not Given"];
+    const unique = uniqueMatching(question.qtype, question.options);
+    const selectCount = question.qtype === "mcq_multi" ? Number(question.options?.select || 2) : 1;
+    const picked = textValue
+      .split(/[,;/\s]+/)
+      .map((item) => item.trim().toUpperCase())
+      .filter(Boolean);
     return (
-      <div className="option-list" role="radiogroup" aria-label={`Question ${question.number}`}>
+      <div
+        className="option-list"
+        role={selectCount > 1 ? "group" : "radiogroup"}
+        aria-label={`Question ${question.number}${selectCount > 1 ? `, choose ${selectCount}` : ""}`}
+      >
+        {selectCount > 1 ? (
+          <p className="muted">Choose {selectCount} letters. Either order is marked.</p>
+        ) : null}
         {options.map((choice, index) => {
           const { letter, text } = splitChoice(choice, index);
           const stored = storedAnswer(question.qtype, letter, text);
-          const selected = value === stored || value === letter || value === choice || value.toLowerCase() === text.toLowerCase();
+          const selected =
+            selectCount > 1
+              ? picked.includes(letter) || picked.includes(stored)
+              : textValue === stored ||
+                textValue === letter ||
+                textValue === choice ||
+                textValue.toLowerCase() === text.toLowerCase();
           const hideLetter = question.qtype === "tfng" || question.qtype === "ynng";
+          const blocked = unique && !selected && (taken.has(stored) || taken.has(letter));
+          const full = selectCount > 1 && !selected && picked.length >= selectCount;
           return (
             <button
               key={`${letter}-${text}`}
               type="button"
               className={`option-row${selected ? " is-on" : ""}`}
-              role="radio"
+              role={selectCount > 1 ? "checkbox" : "radio"}
               aria-checked={selected}
-              disabled={locked}
-              onClick={() => !locked && onChange(stored)}
+              disabled={locked || blocked || full}
+              onClick={() => {
+                if (locked || blocked || full) return;
+                if (selectCount <= 1) {
+                  onChange(stored);
+                  return;
+                }
+                const next = selected ? picked.filter((item) => item !== letter) : [...picked, letter];
+                onChange(Array.from(new Set(next)).sort().join(","));
+              }}
             >
               {!hideLetter && <span className="option-letter">{letter}</span>}
-              <span>{text}</span>
+              <span>{text}{blocked ? " · used" : full ? " · pick two only" : ""}</span>
             </button>
           );
         })}
       </div>
     );
   }
+  const allowsNumber = answerAllowsNumber(question.qtype);
+  const words = wordCount(textValue, allowsNumber);
+  const over = Boolean(question.word_limit && words > question.word_limit);
+  const limitPhrase = question.word_limit
+    ? `NO MORE THAN ${question.word_limit} WORD${question.word_limit === 1 ? "" : "S"}${allowsNumber ? " AND/OR A NUMBER" : ""}`
+    : "";
   return (
-    <input
-      className={`answer-field${compact ? " is-blank" : ""}`}
-      value={value}
-      disabled={locked}
-      onChange={(event) => onChange(event.target.value)}
-      placeholder={
-        compact
-          ? ""
-          : question.word_limit
-            ? `NO MORE THAN ${question.word_limit} WORD${question.word_limit === 1 ? "" : "S"}`
-            : "Your answer"
-      }
-      aria-label={`Answer for question ${question.number}`}
-    />
+    <span className="answer-wrap">
+      <input
+        className={`answer-field${compact ? " is-blank" : ""}${over ? " is-over" : ""}`}
+        value={textValue}
+        disabled={locked}
+        onChange={(event) => onChange(event.target.value)}
+        placeholder={compact ? "" : limitPhrase || "Your answer"}
+        aria-label={`Answer for question ${question.number}`}
+        aria-invalid={over}
+      />
+      {over && (
+        <span className="word-over" role="status">
+          Over the limit — {limitPhrase.toLowerCase()} — this mark will be wrong
+        </span>
+      )}
+    </span>
   );
 }
 
-function PassageBody({ body }: { body: string }) {
-  const [highlights, setHighlights] = useState<string[]>([]);
-  const paragraphs = body
-    .split(/\n+/)
-    .map((part) => part.trim())
-    .filter(Boolean);
+function highlightKey(body: string) {
+  return `nb-hl-${body.length}-${body.slice(0, 32).replace(/\s+/g, " ")}`;
+}
 
-  function onMouseUp() {
+function useTextHighlights(storageKey: string) {
+  const [highlights, setHighlights] = useState<string[]>([]);
+  const skipSave = useRef(true);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    skipSave.current = true;
+    try {
+      const raw = window.sessionStorage.getItem(storageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setHighlights(Array.isArray(parsed) ? parsed.filter((item) => typeof item === "string") : []);
+    } catch {
+      setHighlights([]);
+    }
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (skipSave.current) {
+      skipSave.current = false;
+      return;
+    }
+    try {
+      window.sessionStorage.setItem(storageKey, JSON.stringify(highlights));
+    } catch {
+      /* private mode */
+    }
+  }, [storageKey, highlights]);
+
+  function captureSelection() {
     const selected = window.getSelection()?.toString().replace(/\s+/g, " ").trim() || "";
     if (selected.length < 4 || selected.length > 220) return;
     setHighlights((prev) => (prev.includes(selected) ? prev : [...prev, selected]));
   }
 
-  function renderParagraph(paragraph: string) {
-    if (highlights.length === 0) return paragraph;
+  function renderMarked(text: string) {
+    if (highlights.length === 0) return text;
     const pattern = new RegExp(`(${highlights.map(escapeRegExp).join("|")})`, "gi");
-    const parts = paragraph.split(pattern);
-    return parts.map((part, index) => {
+    return text.split(pattern).map((part, index) => {
       const hit = highlights.some((item) => item.toLowerCase() === part.toLowerCase());
       if (!hit) return <Fragment key={`${part}-${index}`}>{part}</Fragment>;
       return (
         <mark
           key={`${part}-${index}`}
           className="passage-mark"
+          tabIndex={0}
+          role="button"
+          aria-label="Remove highlight"
           onClick={(event) => {
             event.stopPropagation();
             setHighlights((prev) => prev.filter((item) => item.toLowerCase() !== part.toLowerCase()));
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              setHighlights((prev) => prev.filter((item) => item.toLowerCase() !== part.toLowerCase()));
+            }
           }}
         >
           {part}
@@ -183,17 +300,31 @@ function PassageBody({ body }: { body: string }) {
     });
   }
 
+  return { captureSelection, renderMarked };
+}
+
+function PassageBody({ body }: { body: string }) {
+  const { captureSelection, renderMarked } = useTextHighlights(highlightKey(body));
+  const paragraphs = body
+    .split(/\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+
   return (
-    <div className="passage-body" onMouseUp={onMouseUp}>
+    <div className="passage-body" onMouseUp={captureSelection}>
       <p className="passage-hint muted">Select text to highlight — click a highlight to remove it. Same as computer-delivered IELTS.</p>
-      {paragraphs.map((paragraph, index) => (
+      {paragraphs.map((paragraph, index) => {
+        const letter = String.fromCharCode(65 + index);
+        return (
         <p key={`${index}-${paragraph.slice(0, 32)}`}>
-          <span className="para-letter" aria-hidden="true">
-            {String.fromCharCode(65 + index)}
+          <span className="para-letter">
+            <span className="sr-only">Paragraph </span>
+            {letter}
           </span>
-          {renderParagraph(paragraph)}
+          {renderMarked(paragraph)}
         </p>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -205,20 +336,26 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [nextSet, setNextSet] = useState<NextSet | null>(null);
   const [detail, setDetail] = useState<ContentSetDetail | null>(null);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useState<Record<string, AnswerValue>>({});
+  const [qtypeFocus, setQtypeFocus] = useState<string | null>(null);
   const [flagged, setFlagged] = useState<Record<string, boolean>>({});
   const [confirmBlanks, setConfirmBlanks] = useState(false);
+  const [scratch, setScratch] = useState("");
   const [mode, setMode] = useState<Mode>("exam");
   const [remaining, setRemaining] = useState(0);
   const [running, setRunning] = useState(false);
+  const [awaitingStart, setAwaitingStart] = useState(false);
   const [activeSectionId, setActiveSectionId] = useState<string | null>(null);
+  const [focusQuestionId, setFocusQuestionId] = useState<string | null>(null);
   const [passageIndex, setPassageIndex] = useState(0);
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
   const mockSessionId =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("mock") : null;
   const submittedRef = useRef(false);
+  const questionHl = useTextHighlights(`nb-qhl-${selectedId || "none"}`);
 
   useEffect(() => {
     api
@@ -230,8 +367,10 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
   useEffect(() => {
     setLoading(true);
     setError("");
-    const mockId =
-      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("mock") : null;
+    const search = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
+    const mockId = search?.get("mock") || null;
+    const wantedType = search?.get("qtype");
+    if (wantedType) setQtypeFocus(wantedType);
     Promise.all([
       api.listContentSets(skill, skill === "listening" ? undefined : module),
       api.nextSet(skill, skill === "listening" ? undefined : module).catch(() => null),
@@ -252,6 +391,15 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
           setSelectedId(mockSetId);
           return;
         }
+        if (wantedType) {
+          const typed =
+            ordered.find((item) => item.kind === "drill" && matchesDrill(item.slug, item.title, wantedType)) ||
+            ordered.find((item) => item.kind === "drill");
+          if (typed) {
+            setSelectedId(typed.id);
+            return;
+          }
+        }
         if (assigned?.id && ordered.some((item) => item.id === assigned.id)) {
           setSelectedId(assigned.id);
           return;
@@ -260,7 +408,7 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load sets"))
       .finally(() => setLoading(false));
-  }, [skill, module]);
+  }, [skill, module, reloadToken]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -273,14 +421,38 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
       .then(async (set) => {
         if (cancelled) return;
         setDetail(set);
-        setAnswers({});
-        setFlagged({});
         setConfirmBlanks(false);
-        setRemaining(set.time_limit_sec);
         setRunning(false);
+        setAwaitingStart(false);
         setActiveSectionId(set.audio_assets[0]?.id ?? null);
         setPassageIndex(0);
         submittedRef.current = false;
+        try {
+          const raw = window.sessionStorage.getItem(`nb-exam-${set.id}`);
+          const saved = raw ? JSON.parse(raw) : {};
+          setAnswers(saved.answers && typeof saved.answers === "object" ? saved.answers : {});
+          setFlagged(saved.flagged && typeof saved.flagged === "object" ? saved.flagged : {});
+          setScratch(
+            typeof saved.scratch === "string"
+              ? saved.scratch
+              : window.sessionStorage.getItem(`nb-notes-${set.id}`) || "",
+          );
+          const savedLeft = Number(saved.remaining);
+          const resume =
+            Number.isFinite(savedLeft) && savedLeft >= 0 && savedLeft < set.time_limit_sec - 2;
+          setRemaining(
+            Number.isFinite(savedLeft) && savedLeft >= 0
+              ? Math.min(savedLeft, set.time_limit_sec)
+              : set.time_limit_sec,
+          );
+          setAwaitingStart(!resume);
+        } catch {
+          setAnswers({});
+          setFlagged({});
+          setScratch("");
+          setRemaining(set.time_limit_sec);
+          setAwaitingStart(true);
+        }
         if (mockSessionId) setMode("exam");
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not open set"));
@@ -305,8 +477,22 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
   }, [remaining, running, detail]);
 
   useEffect(() => {
-    if (mode === "exam" && detail) setRunning(true);
-  }, [mode, detail?.id]);
+    if (mode === "exam" && detail && !awaitingStart) setRunning(true);
+    if (awaitingStart) setRunning(false);
+  }, [mode, detail?.id, awaitingStart]);
+
+  useEffect(() => {
+    if (!detail || submittedRef.current) return;
+    try {
+      window.sessionStorage.setItem(
+        `nb-exam-${detail.id}`,
+        JSON.stringify({ answers, flagged, scratch, remaining }),
+      );
+      window.sessionStorage.setItem(`nb-notes-${detail.id}`, scratch);
+    } catch {
+      /* private mode */
+    }
+  }, [detail?.id, answers, flagged, scratch, remaining]);
 
   const locked = mode === "exam" && remaining <= 0;
   const groups = useMemo(() => {
@@ -337,14 +523,19 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
 
   const progress = useMemo(() => {
     if (!detail) return 0;
-    const filled = detail.questions.filter((q) => (answers[q.id] || "").trim()).length;
+    const filled = detail.questions.filter((q) => isFilled(answers[q.id])).length;
     return detail.questions.length ? Math.round((filled / detail.questions.length) * 100) : 0;
   }, [answers, detail]);
 
   const unanswered = useMemo(() => {
     if (!detail) return [];
-    return detail.questions.filter((question) => !(answers[question.id] || "").trim());
+    return detail.questions.filter((question) => !isFilled(answers[question.id]));
   }, [answers, detail]);
+
+  function unansweredFrom(fromId: string | undefined, direction: 1 | -1) {
+    if (!detail) return null;
+    return nextUnanswered(detail.questions, unanswered, fromId, direction);
+  }
 
   function scrollToQuestion(id: string) {
     if (detail) {
@@ -354,14 +545,48 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
         if (idx >= 0) setPassageIndex(idx);
       }
     }
+    setFocusQuestionId(id);
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     window.setTimeout(() => {
-      document.getElementById(`q-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const node = document.getElementById(`q-${id}`);
+      node?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "center",
+      });
+      const field = node?.querySelector<HTMLElement>("input, textarea, select, button");
+      field?.focus();
     }, 50);
   }
 
   function toggleFlag(id: string) {
     setFlagged((prev) => ({ ...prev, [id]: !prev[id] }));
   }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const typing = Boolean(
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable),
+      );
+      if ((event.key === "n" || event.key === "N") && !typing && unanswered.length) {
+        event.preventDefault();
+        const next = unansweredFrom(focusQuestionId, event.shiftKey ? -1 : 1);
+        if (next) scrollToQuestion(next.id);
+        return;
+      }
+      if ((event.key === "f" || event.key === "F") && !typing) {
+        const fromCard = target?.closest("[id^='q-']")?.id?.slice(2);
+        const id = fromCard || focusQuestionId || unanswered[0]?.id || detail?.questions[0]?.id;
+        if (id) {
+          event.preventDefault();
+          toggleFlag(id);
+          setFocusQuestionId(id);
+        }
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [unanswered, focusQuestionId, detail]);
 
   async function submit(force = false) {
     if (!detail) return;
@@ -383,6 +608,13 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
       };
       const job =
         skill === "reading" ? await api.createReading(body) : await api.createListening(body);
+      submittedRef.current = true;
+      try {
+        window.sessionStorage.removeItem(`nb-exam-${detail.id}`);
+        window.sessionStorage.removeItem(`nb-notes-${detail.id}`);
+      } catch {
+        /* private mode */
+      }
       if (mockSessionId) {
         try {
           await api.attachMockJob(mockSessionId, skill, job.id);
@@ -401,6 +633,7 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
   if (error && !detail) {
     return (
       <ErrorCard message={error}>
+        <Button onClick={() => setReloadToken((value) => value + 1)}>Try again</Button>
         <Button href="/app" variant="secondary">
           Home
         </Button>
@@ -409,10 +642,10 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
   }
 
   const questionPanel = detail ? (
-    <div className="questions-pane">
+    <div className="questions-pane" onMouseUp={questionHl.captureSelection}>
       <div className="paper-nav" role="navigation" aria-label="Question navigator">
         {detail.questions.map((question) => {
-          const filled = Boolean((answers[question.id] || "").trim());
+          const filled = isFilled(answers[question.id]);
           const isFlagged = Boolean(flagged[question.id]);
           return (
             <button
@@ -469,49 +702,169 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
             </p>
           </header>
           {!(skill === "listening" && /^section/i.test(group.qtype)) && (
-            <p className="q-instruction">{qtypeInstruction(group.qtype, skill)}</p>
+            <p className="q-instruction">
+              {qtypeInstruction(group.qtype, skill, {
+                unique: group.items.some((question) => uniqueMatching(question.qtype, question.options)),
+              })}
+            </p>
           )}
-          {group.items.map((question) => {
-            const choices = question.options?.choices || [];
-            const isChoice = isChoiceQuestion(question.qtype, choices);
-            const stemHasBlank = hasInlineBlank(question.stem);
-            const inlineBlank = !isChoice && (stemHasBlank || skill === "listening");
-            const field = (
-              <AnswerInput
-                question={question}
-                value={answers[question.id] || ""}
-                locked={locked}
-                compact={inlineBlank}
-                onChange={(next) => setAnswers((prev) => ({ ...prev, [question.id]: next }))}
-              />
-            );
+          {clusterItems(group.items).map((cluster, clusterIndex) => {
+            const layout = cluster.layout;
+            const takenBase = usedChoices(group.items, answers, "");
+            const formSpec = layout?.kind === "form" ? (layout.spec as FormSpec) : null;
+            const notesSpec = layout?.kind === "notes" ? (layout.spec as NotesSpec) : null;
+            const mapSpec = layout?.kind === "map" ? (layout.spec as MapSpec) : null;
+            const tableSpec = layout?.kind === "table" ? (layout.spec as TableSpec) : null;
+            const flowSpec = layout?.kind === "flowchart" ? (layout.spec as FlowSpec) : null;
+            const diagramSpec = layout?.kind === "diagram" ? (layout.spec as DiagramSpec) : null;
             return (
-            <article key={question.id} id={`q-${question.id}`} className={`question-card${flagged[question.id] ? " is-flagged" : ""}`}>
-              <div className={`question-stem${inlineBlank ? " has-blank" : ""}`}>
-                <span className="question-num">{question.number}</span>
-                <span>
-                  <StemText stem={question.stem} blank={stemHasBlank ? field : undefined} />
-                  {inlineBlank && !stemHasBlank ? field : null}
-                  {question.word_limit && !inlineBlank ? (
-                    <span className="word-limit"> ({wordLimitLabel(question.word_limit)})</span>
-                  ) : null}
-                </span>
-                <button
-                  type="button"
-                  className={`flag-btn${flagged[question.id] ? " is-on" : ""}`}
-                  onClick={() => toggleFlag(question.id)}
-                  aria-pressed={Boolean(flagged[question.id])}
-                >
-                  {flagged[question.id] ? "Flagged" : "Flag"}
-                </button>
+              <div key={`${group.qtype}-${clusterIndex}-${layout?.id || "plain"}`}>
+                {formSpec && cluster.items.length > 1 ? (
+                  <ExamForm title={formSpec.title}>
+                    {cluster.items.map((question) => (
+                      <ExamFormRow key={question.id} number={question.number} label={question.options?.form?.field || question.stem}>
+                        <AnswerInput
+                          question={question}
+                          value={answers[question.id] || ""}
+                          locked={locked}
+                          compact
+                          onChange={(next) => setAnswers((prev) => ({ ...prev, [question.id]: next }))}
+                        />
+                      </ExamFormRow>
+                    ))}
+                  </ExamForm>
+                ) : null}
+                {notesSpec && cluster.items.length > 1 ? (
+                  <ExamNotes title={notesSpec.title}>
+                    {cluster.items.map((question) => (
+                      <ExamNotesRow key={question.id} number={question.number} label={question.options?.notes?.field || question.stem}>
+                        <AnswerInput
+                          question={question}
+                          value={answers[question.id] || ""}
+                          locked={locked}
+                          compact
+                          onChange={(next) => setAnswers((prev) => ({ ...prev, [question.id]: next }))}
+                        />
+                      </ExamNotesRow>
+                    ))}
+                  </ExamNotes>
+                ) : null}
+                {mapSpec?.places?.length ? (
+                  <ExamMap
+                    title={mapSpec.title}
+                    places={mapSpec.places as MapPlace[]}
+                    answers={answers}
+                    items={cluster.items}
+                    locked={locked}
+                    onSelect={(questionId, placeId) =>
+                      setAnswers((prev) => ({ ...prev, [questionId]: placeId }))
+                    }
+                  />
+                ) : null}
+                {tableSpec?.headers?.length ? (
+                  <ExamTableFrame title={tableSpec.title} headers={tableSpec.headers}>
+                    {cluster.items.map((question) => (
+                      <tr key={question.id} id={`q-${question.id}`}>
+                        <th scope="row">{question.options?.table?.row_label || question.stem}</th>
+                        <td>
+                          <AnswerInput
+                            question={question}
+                            value={answers[question.id] || ""}
+                            locked={locked}
+                            compact
+                            onChange={(next) => setAnswers((prev) => ({ ...prev, [question.id]: next }))}
+                          />
+                        </td>
+                      </tr>
+                    ))}
+                  </ExamTableFrame>
+                ) : null}
+                {flowSpec?.steps?.length ? <ExamFlow title={flowSpec.title} steps={flowSpec.steps} /> : null}
+                {diagramSpec?.parts?.length ? <ExamDiagram title={diagramSpec.title} parts={diagramSpec.parts} /> : null}
+                {((formSpec && cluster.items.length > 1) || (notesSpec && cluster.items.length > 1) || Boolean(mapSpec?.places?.length) || Boolean(tableSpec?.headers?.length))
+                  ? cluster.items.map((question) => (
+                      <div key={`flag-${question.id}`} className="sr-only">
+                        Question {question.number}: {question.stem}
+                      </div>
+                    ))
+                  : cluster.items.map((question) => {
+                      const choices = question.options?.choices || [];
+                      const isChoice = isChoiceQuestion(question.qtype, choices);
+                      const stemHasBlank = hasInlineBlank(question.stem);
+                      const inlineBlank = !isChoice && (stemHasBlank || skill === "listening");
+                      const taken = uniqueMatching(question.qtype, question.options)
+                        ? usedChoices(group.items, answers, question.id)
+                        : takenBase;
+                      const field = (
+                        <AnswerInput
+                          question={question}
+                          value={answers[question.id] || ""}
+                          locked={locked}
+                          compact={inlineBlank}
+                          taken={taken}
+                          onChange={(next) => setAnswers((prev) => ({ ...prev, [question.id]: next }))}
+                        />
+                      );
+                      return (
+                        <article key={question.id} id={`q-${question.id}`} className={`question-card${flagged[question.id] ? " is-flagged" : ""}`}>
+                          <div className={`question-stem${inlineBlank ? " has-blank" : ""}`}>
+                            <span className="question-num">{question.number}</span>
+                            <span>
+                              <StemText
+                                stem={question.stem}
+                                blank={stemHasBlank ? field : undefined}
+                                mark={questionHl.renderMarked}
+                              />
+                              {inlineBlank && !stemHasBlank ? field : null}
+                              {question.word_limit && !inlineBlank ? (
+                                <span className="word-limit"> ({wordLimitLabel(question.word_limit, question.qtype)})</span>
+                              ) : null}
+                            </span>
+                            <button
+                              type="button"
+                              className={`flag-btn${flagged[question.id] ? " is-on" : ""}`}
+                              onClick={() => toggleFlag(question.id)}
+                              aria-pressed={Boolean(flagged[question.id])}
+                              aria-label={`Flag question ${question.number}`}
+                            >
+                              {flagged[question.id] ? "Flagged" : "Flag"}
+                            </button>
+                          </div>
+                          {!inlineBlank && field}
+                        </article>
+                      );
+                    })}
               </div>
-              {!inlineBlank && field}
-            </article>
             );
           })}
         </section>
       ))}
       {error && <p className="error">{error}</p>}
+      <nav className="q-review" aria-label="Question review">
+        {detail.questions.map((question) => {
+          const filled = isFilled(answers[question.id]);
+          return (
+            <button
+              key={question.id}
+              type="button"
+              className={`q-review-btn${filled ? " is-filled" : ""}${flagged[question.id] ? " is-flagged" : ""}`}
+              onClick={() => scrollToQuestion(question.id)}
+              aria-label={`Question ${question.number}${filled ? ", answered" : ", blank"}${flagged[question.id] ? ", flagged" : ""}`}
+            >
+              {question.number}
+            </button>
+          );
+        })}
+      </nav>
+      <label className="exam-notes">
+        Notes (not marked — same as computer-delivered IELTS)
+        <textarea
+          value={scratch}
+          onChange={(event) => setScratch(event.target.value)}
+          maxLength={2000}
+          placeholder="Keywords only. These notes are not submitted."
+        />
+      </label>
       <div className="btn-row sticky-actions">
         <Button onClick={submit} loading={pending} disabled={locked && progress === 0}>
           Submit for marking
@@ -532,8 +885,8 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
           skill === "reading"
             ? "Read the passage, then answer the questions. Marks come from the answer key. Explanations appear after you submit."
             : detail
-              ? `${detail.audio_assets.length || 4} section${(detail.audio_assets.length || 4) === 1 ? "" : "s"}, ${detail.questions.length} questions. In exam mode each section plays once.`
-              : "Four sections, 40 questions. In exam mode each section plays once. Marks come from the answer key."
+              ? `${detail.audio_assets.length || 4} section${(detail.audio_assets.length || 4) === 1 ? "" : "s"}, ${detail.questions.length} questions. Each recording plays once. Computer-delivered IELTS has no extra transfer time — type as you listen.`
+              : "Four sections, 40 questions. Each recording plays once. Computer-delivered IELTS has no extra 10-minute transfer time — type as you listen."
         }
       />
       {nextSet && nextSet.total > 0 && (
@@ -561,10 +914,30 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
         <Chip selected={mode === "exam"} onClick={() => setMode("exam")}>
           Exam mode
         </Chip>
+        {qtypeFocus ? (
+          <Chip selected onClick={() => setQtypeFocus(null)}>
+            {qtypeLabel(qtypeFocus)} drill
+          </Chip>
+        ) : null}
       </div>
+      {skill === "listening" && (
+        <p className="exam-note">
+          You will hear each recording once. In exam mode, replay is locked. There is no paper-based transfer time on
+          computer-delivered IELTS — write answers as the audio plays. Select question text to highlight. Press N for the
+          next blank, F to flag.
+        </p>
+      )}
+      {skill === "reading" && (
+        <p className="exam-note">
+          60 minutes on a full paper. No extra transfer time. Select text to highlight. Press N for the next blank, F to
+          flag.
+        </p>
+      )}
 
       {sets.length === 0 ? (
-        <EmptyState title="No published sets yet" body="Seed content on the API, then refresh." />
+        <EmptyState title="No published sets yet" body="Seed content on the API, then refresh.">
+          <Button onClick={() => setReloadToken((value) => value + 1)}>Refresh papers</Button>
+        </EmptyState>
       ) : (
         <div className="set-picker">
           {(["exam", "drill"] as const).map((kind) => {
@@ -584,6 +957,7 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
                     <strong>{item.title}</strong>
                     <span>
                       {item.question_count} questions · {moduleLabel(item.module)}
+                      {item.difficulty && item.difficulty !== "medium" ? ` · ${item.difficulty}` : ""}
                       {kind === "drill" ? " · drill" : ""}
                       {nextSet?.completed_ids.includes(item.id) ? " · sat" : nextSet?.id === item.id ? " · next" : ""}
                     </span>
@@ -595,15 +969,79 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
         </div>
       )}
 
-      {detail && (
+      {detail && awaitingStart && mode === "exam" && (
+        <div className="card section-gap exam-start">
+          <h2>Ready to start?</h2>
+          <p className="muted">
+            The clock starts when you begin. You cannot pause.{" "}
+            {skill === "listening"
+              ? "You will hear each recording once. There is no extra transfer time — write as you listen."
+              : "There is no extra transfer time. Select text to highlight. Press N for the next blank, F to flag."}
+          </p>
+          <Button
+            onClick={() => {
+              setAwaitingStart(false);
+              setRunning(true);
+              const first = detail.questions[0];
+              if (first) {
+                window.setTimeout(() => scrollToQuestion(first.id), 0);
+              }
+            }}
+          >
+            Start the paper
+          </Button>
+          <details className="practice-tools">
+            <summary>Computer-delivered keys</summary>
+            <ul>
+              <li>
+                <kbd>N</kbd> next unanswered blank
+              </li>
+              <li>
+                <kbd>Shift</kbd>+<kbd>N</kbd> previous unanswered blank
+              </li>
+              <li>
+                <kbd>F</kbd> flag this question
+              </li>
+              <li>Select text to highlight (reading)</li>
+              <li>Scratch notes stay on this device</li>
+            </ul>
+          </details>
+        </div>
+      )}
+
+      {detail && !(awaitingStart && mode === "exam") && (
         <>
           {skill === "reading" && (
           <div className="tool-strip">
-            <span className="timer-readout">{formatClock(Math.max(0, remaining))}</span>
+            <span className="timer-readout" aria-live="polite">{formatClock(Math.max(0, remaining))}</span>
             <span>
-              {Object.values(answers).filter((value) => value.trim()).length}/{detail.questions.length} answered
+              {Object.values(answers).filter((value) => isFilled(value)).length}/{detail.questions.length} answered
               {unanswered.length > 0 ? ` · ${unanswered.length} blank` : ""}
             </span>
+            {unanswered.length > 0 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  const next = unansweredFrom(focusQuestionId, 1);
+                  if (next) scrollToQuestion(next.id);
+                }}
+              >
+                Next blank
+              </Button>
+            )}
+            {Object.entries(flagged).some(([, on]) => on) && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  const id = Object.entries(flagged).find(([, on]) => on)?.[0];
+                  if (id) scrollToQuestion(id);
+                }}
+              >
+                Next flag
+              </Button>
+            )}
             {mode !== "exam" && (
             <Button size="sm" variant="secondary" onClick={() => setRunning((value) => !value)}>
               {running ? "Pause timer" : "Start timer"}
@@ -623,10 +1061,24 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
                 onSectionChange={setActiveSectionId}
               />
               <p className="muted">
-                {Object.values(answers).filter((value) => value.trim()).length}/{detail.questions.length} answered
+                {Object.values(answers).filter((value) => isFilled(value)).length}/{detail.questions.length} answered
                 {unanswered.length > 0 ? ` · ${unanswered.length} blank` : ""}
                 {activeSectionId ? " · scroll to the highlighted section as the recording plays" : ""}
               </p>
+              <div className="btn-row">
+                {unanswered.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      const next = unansweredFrom(focusQuestionId, 1);
+                      if (next) scrollToQuestion(next.id);
+                    }}
+                  >
+                    Next blank
+                  </Button>
+                )}
+              </div>
             </>
           )}
 

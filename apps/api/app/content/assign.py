@@ -251,6 +251,7 @@ async def next_prompt(
         "completed": len(completed),
         "total": len(items),
         "visual": payload.get("visual"),
+        "model_answer": payload.get("model_answer"),
         "speaking": payload.get("speaking"),
     }
 

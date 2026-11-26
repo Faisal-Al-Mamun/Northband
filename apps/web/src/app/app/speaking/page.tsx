@@ -12,8 +12,18 @@ import {
   SPEAK_LIMITS,
   examinerLine,
   packFromCues,
+  cueCoverage,
+  part1TooShort,
+  part2Canned,
+  part2OffTopic,
+  part2TooShort,
+  part3Abstract,
+  part3TooShort,
+  fillerDensity,
+  speechRate,
   formatFullSpeakingPrompt,
   formatSpeakingPrompt,
+  part1TopicAt,
   speakingQuestions,
   type SpeakingPart,
   type SpeakingSet,
@@ -53,6 +63,7 @@ export default function SpeakingPage() {
   const [transcript, setTranscript] = useState("");
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
+  const [paperError, setPaperError] = useState("");
   const [pending, setPending] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [stageOffset, setStageOffset] = useState(0);
@@ -61,12 +72,23 @@ export default function SpeakingPage() {
   const [qIndex, setQIndex] = useState(0);
   const [parentId, setParentId] = useState<string | undefined>();
   const [mockSessionId, setMockSessionId] = useState<string | null>(null);
+  const packSeq = useRef(0);
   const recorder = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const starting = useRef(false);
   const questions = speakingQuestions(task, pack);
+  const cueCheck = cueCoverage(notes, pack);
+  const spokenCue = cueCoverage(transcript, pack);
+  const part3Check = part3Abstract(transcript);
+  const part3Length = part3TooShort(transcript);
+  const part1Check = part1TooShort(transcript);
+  const part2Check = part2Canned(transcript);
+  const part2Topic = part2OffTopic(transcript, pack);
+  const part2Length = part2TooShort(transcript);
+  const fillerCheck = fillerDensity(transcript);
   const speakLimit = SPEAK_LIMITS[task];
   const stageElapsed = Math.max(0, elapsed - stageOffset);
+  const rateCheck = speechRate(transcript, stageElapsed);
   const remaining = (() => {
     if (task === "part2" && phase === "prep") return prepLeft;
     if (recording) return Math.max(0, speakLimit - stageElapsed);
@@ -112,7 +134,25 @@ export default function SpeakingPage() {
     if (!queryPrompt && !queryMock) {
       void loadPack(queryTask === "part1" || queryTask === "part2" || queryTask === "part3" ? queryTask : "full");
     }
+    try {
+      const saved = window.sessionStorage.getItem("nb-speak-draft");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (typeof parsed.notes === "string") setNotes(parsed.notes);
+        if (typeof parsed.transcript === "string") setTranscript(parsed.transcript);
+      }
+    } catch {
+      /* private mode */
+    }
   }, []);
+
+  useEffect(() => {
+    try {
+      window.sessionStorage.setItem("nb-speak-draft", JSON.stringify({ notes, transcript }));
+    } catch {
+      /* private mode */
+    }
+  }, [notes, transcript]);
 
   useEffect(() => {
     if (!audioBlob) {
@@ -185,22 +225,28 @@ export default function SpeakingPage() {
   }
 
   async function loadPack(nextTask: SpeakingPart | "full", excludeId?: string) {
+    const seq = ++packSeq.current;
+    setPaperError("");
     try {
       const paper = await api.nextPrompt("speaking", nextTask === "full" ? "full" : nextTask, module, excludeId);
+      if (seq !== packSeq.current) return;
       if (paper.speaking) {
         const nextPack: SpeakingSet = {
           id: paper.speaking.id,
           title: paper.speaking.title,
           part1: paper.speaking.part1,
+          part1_topics: paper.speaking.part1_topics,
           part2: paper.speaking.part2,
           part3: paper.speaking.part3,
         };
         applyPack(nextPack, nextTask, paper);
         return;
       }
-    } catch {
-      /* local fallback */
+    } catch (err) {
+      if (seq !== packSeq.current) return;
+      setPaperError(err instanceof Error ? err.message : "Could not load a speaking pack");
     }
+    if (seq !== packSeq.current) return;
     const fallback = SPEAKING_SETS.find((item) => item.id !== excludeId) || SPEAKING_SETS[0];
     applyPack(fallback, nextTask, null);
   }
@@ -333,6 +379,11 @@ export default function SpeakingPage() {
     setError("");
     try {
       const job = await api.createSpeaking(form);
+      try {
+        window.sessionStorage.removeItem("nb-speak-draft");
+      } catch {
+        /* private mode */
+      }
       if (mockSessionId) {
         try {
           await api.attachMockJob(mockSessionId, "speaking", job.id);
@@ -363,6 +414,14 @@ export default function SpeakingPage() {
   return (
     <div>
       <PageHeader eyebrow="Speaking" title={title} lede={lede} />
+      {paperError && (
+        <p className="error">
+          {paperError} — using a starter pack.{" "}
+          <button type="button" className="inline-link" onClick={() => void loadPack(fullTest ? "full" : task)}>
+            Try again
+          </button>
+        </p>
+      )}
 
       <div className="studio-bar">
         <div>
@@ -383,7 +442,7 @@ export default function SpeakingPage() {
           </div>
         </div>
         <div className={`timer${recording && remaining <= 10 ? " is-over" : ""}`}>
-          <span className="timer-readout">{formatClock(mode === "exam" ? remaining : elapsed)}</span>
+          <span className="timer-readout" aria-live="polite">{formatClock(mode === "exam" ? remaining : elapsed)}</span>
           <span className="muted">
             {fullTest ? `Part ${task === "part1" ? "1" : task === "part2" ? "2" : "3"} · ` : ""}
             {task === "part2" && phase === "prep"
@@ -441,6 +500,13 @@ export default function SpeakingPage() {
                           maxLength={800}
                         />
                       </label>
+                      <ul className="write-checks" aria-live="polite">
+                        <li className={cueCheck.missing.length ? (notes.trim() ? "is-warn" : "") : "is-ok"}>
+                          {cueCheck.missing.length
+                            ? `Cover every cue (${cueCheck.missing.length} still thin)`
+                            : "Cue-card bullets look covered"}
+                        </li>
+                      </ul>
                       {prepLeft <= 50 && (
                         <Button
                           variant="secondary"
@@ -470,7 +536,11 @@ export default function SpeakingPage() {
                       {task === "part2" ? (
                         <p className="examiner-line">You may speak for one to two minutes. I will tell you when the time is up.</p>
                       ) : currentQuestion ? (
-                        <p className="examiner-line">{currentQuestion}</p>
+                        <p className="examiner-line" aria-live="polite">
+                          {task === "part1" && part1TopicAt(pack, qIndex)?.topic
+                            ? `${part1TopicAt(pack, qIndex)?.topic} ${currentQuestion}`
+                            : currentQuestion}
+                        </p>
                       ) : null}
                     </>
                   )}
@@ -538,6 +608,78 @@ export default function SpeakingPage() {
                 placeholder="Paste what you said. Pronunciation will be marked as a text proxy."
               />
             </label>
+          )}
+          {mode === "transcript" && (task === "part2" || fullTest) && part2Length.words > 0 && (
+            <ul className="write-checks" aria-live="polite">
+              <li className={part2Length.tooShort ? "is-warn" : "is-ok"}>
+                {part2Length.tooShort
+                  ? "Part 2 long turn is short — speak for 1–2 minutes and cover the cue card"
+                  : "Part 2 looks long enough to cover the cue card"}
+              </li>
+              {part2Check.canned && (
+                <li className="is-warn">Part 2 sounds memorised — answer this cue card, not a stored speech</li>
+              )}
+              {part2Topic.offTopic && (
+                <li className="is-warn">Part 2 looks off the cue card — talk about this topic</li>
+              )}
+              {part2Length.words >= 40 && spokenCue.missing.length > 0 && (
+                <li className="is-warn">
+                  Cover every cue ({spokenCue.missing.length} still thin)
+                </li>
+              )}
+            </ul>
+          )}
+          {mode === "transcript" && task === "part1" && !fullTest && part1Check.words > 0 && (
+            <ul className="write-checks" aria-live="polite">
+              <li className={part1Check.tooShort ? "is-warn" : "is-ok"}>
+                {part1Check.tooShort
+                  ? "Part 1 answers are short — add a reason or example"
+                  : "Part 1 answers look long enough to extend"}
+              </li>
+              {part2Check.canned && (
+                <li className="is-warn">Part 1 sounds memorised — answer the question, not a stored speech</li>
+              )}
+            </ul>
+          )}
+          {mode === "transcript" && fillerCheck.high && (
+            <ul className="write-checks" aria-live="polite">
+              <li className="is-warn">Too many fillers (um / you know) — fluency will be limited</li>
+            </ul>
+          )}
+          {mode === "transcript" && (rateCheck.slow || rateCheck.rushed) && (
+            <ul className="write-checks" aria-live="polite">
+              {rateCheck.rushed && (
+                <li className="is-warn">
+                  Delivery looks rushed (~{Math.round(rateCheck.wpm)} WPM) — slow down so the examiner can follow
+                </li>
+              )}
+              {rateCheck.slow && (
+                <li className="is-warn">
+                  Delivery looks very slow (~{Math.round(rateCheck.wpm)} WPM) — fluency will be limited
+                </li>
+              )}
+            </ul>
+          )}
+          {mode === "transcript" && (task === "part3" || fullTest) && part3Length.words > 0 && (
+            <ul className="write-checks" aria-live="polite">
+              <li className={part3Length.tooShort ? "is-warn" : "is-ok"}>
+                {part3Length.tooShort
+                  ? "Part 3 answers are short — justify the view with a reason"
+                  : "Part 3 answers look long enough to justify a view"}
+              </li>
+              {part2Check.canned && (
+                <li className="is-warn">Part 3 sounds memorised — discuss this issue, not a stored speech</li>
+              )}
+            </ul>
+          )}
+          {mode === "transcript" && (task === "part3" || fullTest) && part3Check.ready && (
+            <ul className="write-checks" aria-live="polite">
+              <li className={part3Check.tooPersonal ? "is-warn" : "is-ok"}>
+                {part3Check.tooPersonal
+                  ? "Part 3 sounds personal — discuss the issue in general"
+                  : "Part 3 looks general, not only personal"}
+              </li>
+            </ul>
           )}
 
           {error && <p className="error">{error}</p>}

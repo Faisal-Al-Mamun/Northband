@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -58,6 +59,23 @@ async def list_blueprints(
     return [_blueprint_out(row) for row in rows if row]
 
 
+@router.get("/sessions", response_model=list[MockSessionOut])
+async def list_sessions(
+    status: str | None = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[MockSessionOut]:
+    query = select(MockSession).where(MockSession.user_id == user.id)
+    if status:
+        query = query.where(MockSession.status == status)
+    rows = (await db.scalars(query.order_by(MockSession.updated_at.desc()).limit(20))).all()
+    out: list[MockSessionOut] = []
+    for session in rows:
+        blueprint = await db.get(MockBlueprint, session.blueprint_id) if session.blueprint_id else None
+        out.append(_session_out(session, blueprint))
+    return out
+
+
 @router.post("/sessions", response_model=MockSessionOut)
 async def start_session(
     body: MockSessionCreate,
@@ -77,7 +95,7 @@ async def start_session(
         module=blueprint.module,
         status="in_progress",
         current_skill="listening",
-        job_ids={},
+        job_ids={"_started_at": datetime.now(UTC).isoformat(), "_writing_sec": 60 * 60},
         skill_bands={},
     )
     db.add(session)

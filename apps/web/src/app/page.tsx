@@ -2,7 +2,11 @@ import { Brand, Button } from "@/components/ui/Button";
 
 export default function LandingPage() {
   return (
-    <main className="marketing">
+    <>
+    <a className="skip-link" href="#main">
+      Skip to content
+    </a>
+    <main className="marketing" id="main">
       <header className="marketing-header">
         <Brand />
         <div className="header-actions">
@@ -144,5 +148,6 @@ export default function LandingPage() {
         <span>Estimates for practice only — not official IELTS results. Independent of the IELTS partners.</span>
       </footer>
     </main>
+    </>
   );
 }

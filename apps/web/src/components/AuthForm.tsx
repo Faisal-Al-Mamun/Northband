@@ -55,6 +55,9 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
 
   return (
     <div className="auth-split">
+      <a className="skip-link" href="#main">
+        Skip to form
+      </a>
       <aside className="auth-brand">
         <Brand href="/" />
         <div>
@@ -63,7 +66,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
         </div>
         <p className="auth-note">Estimates are for practice only — not official IELTS results.</p>
       </aside>
-      <div className="auth-form">
+      <main className="auth-form" id="main">
         <form className="auth-panel" onSubmit={onSubmit}>
           <h1>{mode === "login" ? "Sign in" : "Create your account"}</h1>
           <p className="muted">
@@ -120,6 +123,10 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 <Link className="inline-link" href="/register">
                   Create an account
                 </Link>
+                {" · "}
+                <Link className="inline-link" href="/forgot">
+                  Forgot password?
+                </Link>
               </>
             ) : (
               <>
@@ -131,7 +138,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
             )}
           </p>
         </form>
-      </div>
+      </main>
     </div>
   );
 }

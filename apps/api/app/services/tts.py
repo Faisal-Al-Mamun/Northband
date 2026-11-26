@@ -1,12 +1,11 @@
 """Listening audio synthesis.
 
-Primary engine is Kyutai Pocket TTS (CPU). Falls back to macOS `say` so
-recordings are always real speech — never a 3-second sine tone.
+Primary engine is Kyutai Pocket TTS (CPU). Falls back to macOS `say`,
+then Windows SAPI. Recordings are always real speech — never a sine tone.
 """
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import re
 import struct
@@ -17,7 +16,14 @@ import wave
 from pathlib import Path
 
 from app.config import settings
+from app.services.sapi_tts import pick_sapi_voice, sapi_available, sapi_speak_to_wav
 from app.services.stt import audio_duration_seconds
+from app.services.tts_script import (
+    parse_script,
+    read_wav_pcm,
+    script_fingerprint,
+    write_wav,
+)
 
 logger = logging.getLogger("northband.tts")
 
@@ -43,6 +49,19 @@ POCKET_VOICES = {
     "nadia": "jane",
     "mei": "mary",
     "callum": "jean",
+    "clerk": "alba",
+    "visitor": "jane",
+    "nia": "mary",
+    "idris": "stuart_bell",
+    "helen": "anna",
+    "omar": "jean",
+    "nora": "jane",
+    "lisa": "anna",
+    "ruth": "alba",
+    "lena": "jane",
+    "aisha": "mary",
+    "ben": "paul",
+    "pat": "alba",
 }
 
 SAY_VOICES = {
@@ -60,6 +79,8 @@ SAY_VOICES = {
         "tom": "Eddy",
         "lecturer": "Daniel",
         "professor": "Daniel",
+        "clerk": "Flo",
+        "visitor": "Sandy",
     },
     "en-AU": {
         "narrator": "Karen",
@@ -85,42 +106,6 @@ _pocket_model = None
 _pocket_states: dict[str, object] = {}
 _file_locks: dict[str, threading.Lock] = {}
 _file_locks_guard = threading.Lock()
-
-
-def parse_script(script: str) -> list[tuple[str, str]]:
-    """Split an IELTS-style script into (role, text) turns."""
-    turns: list[tuple[str, str]] = []
-    role = "Narrator"
-    buf: list[str] = []
-
-    def flush() -> None:
-        text = " ".join(part.strip() for part in buf if part.strip())
-        if text:
-            turns.append((role, text))
-        buf.clear()
-
-    for raw in (script or "").splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        match = TURN_RE.match(line)
-        if match:
-            flush()
-            role = match.group(1).strip()
-            rest = match.group(2).strip()
-            if rest:
-                buf.append(rest)
-        else:
-            buf.append(line)
-    flush()
-    if not turns and (script or "").strip():
-        turns.append(("Narrator", " ".join((script or "").split())))
-    return turns
-
-
-def script_fingerprint(script: str, accent: str) -> str:
-    payload = f"{accent}\n{script.strip()}".encode("utf-8")
-    return hashlib.sha1(payload).hexdigest()[:12]
 
 
 def audio_path_for(stem: str, script: str, accent: str) -> Path:
@@ -357,6 +342,32 @@ def _say_one(text: str, voice: str, dest: Path) -> None:
         aiff.unlink(missing_ok=True)
 
 
+def _render_sapi(turns: list[tuple[str, str]], accent: str) -> tuple[bytes, int] | None:
+    if not sapi_available():
+        return None
+    chunks: list[tuple[bytes, int]] = []
+    used: set[str] = set()
+    with tempfile.TemporaryDirectory(prefix="nb-sapi-") as tmp:
+        tmp_path = Path(tmp)
+        for index, (role, text) in enumerate(turns):
+            dest = tmp_path / f"turn-{index}.wav"
+            voice = pick_sapi_voice(role, accent, used)
+            if voice:
+                used.add(voice)
+            try:
+                sapi_speak_to_wav(text, dest, voice)
+                pcm, rate = _read_wav_pcm(dest)
+            except Exception:
+                logger.exception("Windows SAPI failed for turn %s", index)
+                return None
+            chunks.append((pcm, rate))
+    try:
+        return _concat_pcm(chunks, pause_sec=0.5)
+    except Exception:
+        logger.exception("Failed to concatenate Windows SAPI turns")
+        return None
+
+
 def _render_say(turns: list[tuple[str, str]], accent: str) -> tuple[bytes, int] | None:
     from shutil import which
 
@@ -400,10 +411,12 @@ def render_script_wav(script: str, dest: Path, accent: str = "en-GB") -> float:
                 rendered = _render_pocket_cli(turns)
         if rendered is None and engine in {"auto", "say"}:
             rendered = _render_say(turns, accent)
+        if rendered is None and engine in {"auto", "sapi"}:
+            rendered = _render_sapi(turns, accent)
         if rendered is None:
             raise RuntimeError(
                 "Could not synthesize listening audio. Install pocket-tts "
-                "(pip install pocket-tts) or use macOS say."
+                "(pip install pocket-tts), use macOS say, or Windows SAPI."
             )
         pcm, rate = rendered
         _write_wav(dest, pcm, rate)

@@ -13,6 +13,7 @@ export default function ProgressPage() {
   const [plan, setPlan] = useState<StudyPlanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
 
   async function load() {
     const [summary, items] = await Promise.all([api.progress(), api.studyPlan()]);
@@ -21,10 +22,12 @@ export default function ProgressPage() {
   }
 
   useEffect(() => {
+    setLoading(true);
+    setError("");
     load()
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load progress"))
       .finally(() => setLoading(false));
-  }, []);
+  }, [reloadToken]);
 
   async function toggle(item: StudyPlanItem) {
     await api.updatePlanItem(item.id, item.status === "done" ? "pending" : "done");
@@ -35,7 +38,10 @@ export default function ProgressPage() {
   if (error) {
     return (
       <ErrorCard message={error}>
-        <Button href="/app">Home</Button>
+        <Button onClick={() => setReloadToken((value) => value + 1)}>Try again</Button>
+        <Button href="/app" variant="secondary">
+          Home
+        </Button>
       </ErrorCard>
     );
   }
@@ -77,6 +83,9 @@ export default function ProgressPage() {
             {progress?.overall_confidence != null
               ? ` · confidence ${(progress.overall_confidence * 100).toFixed(0)}%`
               : ""}
+            {progress?.days_to_exam != null
+              ? ` · ${progress.days_to_exam} day${progress.days_to_exam === 1 ? "" : "s"} to exam`
+              : ""}
           </p>
           {(progress?.missing_skills || []).length > 0 && (
             <p className="muted">Missing: {progress?.missing_skills?.map(skillLabel).join(", ")}</p>
@@ -85,25 +94,76 @@ export default function ProgressPage() {
         </div>
       )}
       <div className="grid-2">
-        {(progress?.skills || []).map((skill) => (
+        {(progress?.skills || []).map((skill) => {
+          const focus = progress?.weakest_skill === skill.skill;
+          const qtype = focus ? progress?.weakest_qtype : undefined;
+          const href =
+            qtype && (skill.skill === "listening" || skill.skill === "reading")
+              ? `/app/${skill.skill}?qtype=${encodeURIComponent(qtype)}`
+              : `/app/${skill.skill}`;
+          return (
           <div className="card" key={skill.skill}>
             <h3>{skillLabel(skill.skill)}</h3>
             <p className="muted">
-              Average {skill.average_band?.toFixed(1) ?? "—"} · latest {skill.latest_band?.toFixed(1) ?? "—"} ·{" "}
+              Recency {skill.recency_band?.toFixed(1) ?? skill.latest_band?.toFixed(1) ?? "—"} · latest{" "}
+              {skill.latest_band?.toFixed(1) ?? "—"} · avg {skill.average_band?.toFixed(1) ?? "—"} ·{" "}
               {skill.attempt_count} {skill.attempt_count === 1 ? "attempt" : "attempts"}
+              {focus ? " · focus skill" : ""}
             </p>
+            <Button href={href} size="sm" variant="secondary">
+              {qtype ? `Drill ${qtypeLabel(qtype)}` : `Practise ${skillLabel(skill.skill)}`}
+            </Button>
           </div>
-        ))}
+          );
+        })}
       </div>
+      {(progress?.weekly_plan || []).length > 0 && (
+        <div className="card section-gap">
+          <h2>This week</h2>
+          {progress?.weekly_plan?.map((item) => (
+            <div className="plan-item" key={item.title}>
+              <p>
+                <strong>{item.title}</strong>
+                <span className="muted"> · {item.minutes} min — {item.detail}</span>
+              </p>
+              {item.href ? (
+                <Button href={item.href} size="sm" variant="secondary">
+                  Start
+                </Button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
       {typeEntries.length > 0 && (
         <div className="card">
           <h2>Question-type accuracy</h2>
-          {typeEntries.map(([qtype, stats]) => (
-            <p key={qtype} className="muted">
-              <strong>{qtypeLabel(qtype)}</strong>: {stats.correct}/{stats.total} (
-              {stats.total ? Math.round((stats.correct / stats.total) * 100) : 0}%)
-            </p>
-          ))}
+          {typeEntries
+            .slice()
+            .sort((a, b) => {
+              const aRate = a[1].total ? a[1].correct / a[1].total : 1;
+              const bRate = b[1].total ? b[1].correct / b[1].total : 1;
+              return aRate - bRate;
+            })
+            .map(([key, stats]) => {
+              const qtype = stats.qtype || key;
+              const skill = stats.skill === "listening" ? "listening" : "reading";
+              const rate = stats.total ? Math.round((stats.correct / stats.total) * 100) : 0;
+              return (
+                <p key={key} className="muted">
+                  <strong>{qtypeLabel(qtype)}</strong>
+                  {stats.skill ? ` · ${skillLabel(stats.skill)}` : ""}: {stats.correct}/{stats.total} ({rate}%)
+                  {rate < 70 && stats.total >= 3 ? (
+                    <>
+                      {" "}
+                      <Button href={`/app/${skill}?qtype=${encodeURIComponent(qtype)}`} variant="ghost" size="sm">
+                        Drill
+                      </Button>
+                    </>
+                  ) : null}
+                </p>
+              );
+            })}
         </div>
       )}
       <div className="card section-gap">

@@ -8,7 +8,7 @@ import { AttemptRow } from "@/components/ui/AttemptRow";
 import { EmptyState, ErrorCard, PageHeader, PageSkeleton } from "@/components/ui/PageHeader";
 import { BandGauge } from "@/components/charts/BandGauge";
 import { BandTrendChart } from "@/components/charts/BandTrendChart";
-import { drillHref, greeting, skillLabel } from "@/lib/labels";
+import { drillHref, greeting, qtypeLabel, skillLabel } from "@/lib/labels";
 
 export default function HomePage() {
   const [user, setUser] = useState<User | null>(null);
@@ -17,8 +17,11 @@ export default function HomePage() {
   const [plan, setPlan] = useState<StudyPlanItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
+    setLoading(true);
+    setError("");
     Promise.all([api.me(), api.progress(), api.listEvaluations(), api.studyPlan()])
       .then(([profile, summary, rows, items]) => {
         setUser(profile);
@@ -28,12 +31,13 @@ export default function HomePage() {
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load your studio"))
       .finally(() => setLoading(false));
-  }, []);
+  }, [reloadToken]);
 
   if (loading) return <PageSkeleton />;
   if (error) {
     return (
       <ErrorCard message={error}>
+        <Button onClick={() => setReloadToken((value) => value + 1)}>Try again</Button>
         <Button href="/login" variant="secondary">
           Sign in again
         </Button>
@@ -66,8 +70,8 @@ export default function HomePage() {
           ) : (
             <div className="btn-row">
               <Button href="/app/mock">Full mock</Button>
-              <Button href="/app/reading" variant="secondary">
-                Reading
+              <Button href="/app/coach" variant="secondary">
+                Coach
               </Button>
             </div>
           )
@@ -125,8 +129,26 @@ export default function HomePage() {
           </div>
           <div className="card stat-card">
             <p className="label">This week</p>
-            {plan.length === 0 ? (
-              <p className="muted">Your next report will add study items here.</p>
+            {(progress?.weekly_plan || []).length > 0 && (
+              <p className="muted">
+                {progress?.days_to_exam != null
+                  ? `${progress.days_to_exam} day${progress.days_to_exam === 1 ? "" : "s"} to exam`
+                  : "Exam-date plan"}
+              </p>
+            )}
+            {(progress?.weekly_plan || []).slice(0, 2).map((item) => (
+              <div className="plan-item" key={item.title}>
+                <strong>{item.title}</strong>
+                <p className="muted">{item.minutes} min — {item.detail}</p>
+                {item.href ? (
+                  <Button href={item.href} variant="secondary" size="sm">
+                    Start
+                  </Button>
+                ) : null}
+              </div>
+            ))}
+            {plan.length === 0 && !(progress?.weekly_plan || []).length ? (
+              <p className="muted">Your next report will add study items here. Set an exam date in Settings for a week-by-week plan.</p>
             ) : (
               plan.map((item) => (
                 <div className="plan-item" key={item.id}>
@@ -147,15 +169,28 @@ export default function HomePage() {
       {!firstRun && (
         <>
           <div className="grid-2">
-            {(progress?.skills || []).map((skill) => (
+            {(progress?.skills || []).map((skill) => {
+              const focus = progress?.weakest_skill === skill.skill;
+              const qtype = focus ? progress?.weakest_qtype : undefined;
+              const href =
+                qtype && (skill.skill === "listening" || skill.skill === "reading")
+                  ? `/app/${skill.skill}?qtype=${encodeURIComponent(qtype)}`
+                  : `/app/${skill.skill}`;
+              return (
               <div className="card" key={skill.skill}>
                 <h3>{skillLabel(skill.skill)}</h3>
                 <p className="muted">
-                  Latest {skill.latest_band?.toFixed(1) ?? "—"} · avg {skill.average_band?.toFixed(1) ?? "—"} ·{" "}
+                  Recency {skill.recency_band?.toFixed(1) ?? skill.latest_band?.toFixed(1) ?? "—"} · latest{" "}
+                  {skill.latest_band?.toFixed(1) ?? "—"} · avg {skill.average_band?.toFixed(1) ?? "—"} ·{" "}
                   {skill.attempt_count} attempts
+                  {focus ? " · focus skill" : ""}
                 </p>
+                <Button href={href} size="sm" variant="secondary">
+                  {qtype ? `Drill ${qtypeLabel(qtype)}` : `Practise ${skillLabel(skill.skill)}`}
+                </Button>
               </div>
-            ))}
+              );
+            })}
           </div>
           <div className="card">
             <h2>Recent attempts</h2>

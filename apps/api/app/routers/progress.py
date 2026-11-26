@@ -7,7 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth.security import get_current_user
 from app.db.models import Attempt, LlmCallLog, StudyPlanItem, User
 from app.db.session import get_db
-from app.scoring.raw_to_band import is_full_paper, overall_ielts_band
+from datetime import date
+
+from app.progress.exam_plan import exam_week_plan, weakest_focus
+from app.scoring.raw_to_band import is_full_paper, overall_ielts_band, recency_weighted_band
 from app.schemas.evaluations import (
     DrillStartResponse,
     ProgressPoint,
@@ -60,12 +63,14 @@ async def progress_summary(
     for skill_name in ("listening", "reading", "writing", "speaking"):
         rows = [item for item in attempts if item.skill == skill_name]
         avg = round(sum(item.overall_band or 0 for item in rows) / len(rows), 2) if rows else None
+        recency = recency_weighted_band([item.overall_band or 0 for item in rows]) if rows else None
         skills.append(
             SkillBreakdown(
                 skill=skill_name,
                 average_band=avg,
                 attempt_count=len(rows),
                 latest_band=rows[-1].overall_band if rows else None,
+                recency_band=recency,
             )
         )
     next_focus = None
@@ -77,13 +82,43 @@ async def progress_summary(
         for item in attempts:
             obj = (item.report or {}).get("objective") or {}
             for qtype, stats in (obj.get("by_type") or {}).items():
-                bucket = type_accuracy.setdefault(qtype, {"correct": 0, "total": 0})
+                key = f"{item.skill}:{qtype}"
+                bucket = type_accuracy.setdefault(
+                    key, {"correct": 0, "total": 0, "skill": item.skill, "qtype": qtype}
+                )
                 bucket["correct"] += int(stats.get("correct") or 0)
                 bucket["total"] += int(stats.get("total") or 0)
+    recency_by_skill: dict[str, float | None] = {}
+    for skill_name in ("listening", "reading", "writing", "speaking"):
+        rows = [item.overall_band or 0 for item in attempts if item.skill == skill_name]
+        recency_by_skill[skill_name] = recency_weighted_band(rows) if rows else None
     latest_by_skill = {
-        skill.skill: skill.latest_band for skill in skills if skill.latest_band is not None
+        skill.skill: recency_by_skill.get(skill.skill) or skill.latest_band
+        for skill in skills
+        if (recency_by_skill.get(skill.skill) or skill.latest_band) is not None
     }
     overall = overall_ielts_band(latest_by_skill)
+    days_to_exam = None
+    weekly_plan: list[dict] = []
+    if user.exam_date:
+        try:
+            exam = date.fromisoformat(user.exam_date[:10])
+            days_to_exam = (exam - date.today()).days
+        except ValueError:
+            days_to_exam = None
+    focus_skill, weakest_qtype = weakest_focus(
+        [
+            {
+                "skill": skill.skill,
+                "latest_band": skill.latest_band,
+                "recency_band": skill.recency_band,
+            }
+            for skill in skills
+        ],
+        type_accuracy,
+    )
+    if days_to_exam is not None and days_to_exam > 0:
+        weekly_plan = exam_week_plan(days_to_exam, focus_skill, weakest_qtype)
     return ProgressSummary(
         target_band=user.target_band,
         latest_overall=attempts[-1].overall_band if attempts else None,
@@ -95,6 +130,11 @@ async def progress_summary(
         overall_confidence=overall.get("confidence"),
         missing_skills=overall.get("missing_skills") or [],
         type_accuracy=type_accuracy,
+        exam_date=user.exam_date,
+        days_to_exam=days_to_exam,
+        weekly_plan=weekly_plan,
+        weakest_skill=focus_skill,
+        weakest_qtype=weakest_qtype,
     )
 
 

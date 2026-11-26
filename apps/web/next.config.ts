@@ -3,6 +3,10 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   outputFileTracingRoot: path.join(__dirname),
+  async rewrites() {
+    const target = (process.env.API_PROXY_TARGET || "http://localhost:8000").replace(/\/$/, "");
+    return [{ source: "/backend/:path*", destination: `${target}/:path*` }];
+  },
   async headers() {
     return [
       {
