@@ -25,23 +25,39 @@ async def lifespan(_: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await ensure_optional_columns()
-    try:
-        await seed_content()
-    except Exception:
-        logger.exception("Content seed skipped or failed")
-    try:
-        await seed_demo_user()
-    except Exception:
-        logger.exception("Demo user seed skipped or failed")
-    if settings.tts_warmup_on_start:
-        from app.services.listening_audio import warmup_listening_audio
 
-        asyncio.create_task(warmup_listening_audio())
-    if settings.stt_warmup_on_start:
-        from app.services.stt import warmup_stt
+    async def _seed_and_warmup() -> None:
+        # Keep this off the critical path so /health answers while the bank loads.
+        try:
+            await seed_content()
+        except Exception:
+            logger.exception("Content seed skipped or failed")
+        try:
+            await seed_demo_user()
+        except Exception:
+            logger.exception("Demo user seed skipped or failed")
+        if settings.tts_warmup_on_start:
+            from app.services.listening_audio import warmup_listening_audio
 
-        asyncio.create_task(asyncio.to_thread(warmup_stt))
+            try:
+                await warmup_listening_audio()
+            except Exception:
+                logger.exception("Listening TTS warmup skipped or failed")
+        if settings.stt_warmup_on_start:
+            from app.services.stt import warmup_stt
+
+            try:
+                await asyncio.to_thread(warmup_stt)
+            except Exception:
+                logger.exception("Speaking STT warmup skipped or failed")
+
+    seed_task = asyncio.create_task(_seed_and_warmup())
     yield
+    seed_task.cancel()
+    try:
+        await seed_task
+    except asyncio.CancelledError:
+        pass
     await engine.dispose()
 
 

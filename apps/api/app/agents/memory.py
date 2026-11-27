@@ -10,6 +10,7 @@ def empty_profile() -> dict[str, Any]:
         "last_next_focus": None,
         "criterion_ewma": {},
         "skill_ewma": {},
+        "vocab_deck": [],
         "attempt_count": 0,
         "updated_at": None,
     }
@@ -34,7 +35,10 @@ def update_coach_profile(
     criteria: list[dict[str, Any]] | None,
     skill: str | None = None,
     skill_band: float | None = None,
+    vocabulary_upgrades: list[str] | None = None,
 ) -> dict[str, Any]:
+    from app.progress.vocab import upsert_vocab_cards
+
     profile = dict(existing or empty_profile())
     patterns = list(profile.get("weak_patterns") or [])
     for item in recurring_patterns or []:
@@ -66,6 +70,12 @@ def update_coach_profile(
             else round((alpha * float(skill_band)) + ((1 - alpha) * prev_skill), 2)
         )
         profile["skill_ewma"] = skill_ewma
+    profile = upsert_vocab_cards(
+        profile,
+        upgrades=vocabulary_upgrades,
+        patterns=recurring_patterns,
+        skill=skill,
+    )
     profile["attempt_count"] = int(profile.get("attempt_count") or 0) + 1
     profile["updated_at"] = datetime.now(timezone.utc).isoformat()
     return profile

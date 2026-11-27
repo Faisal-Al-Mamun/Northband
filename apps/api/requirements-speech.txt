@@ -1,4 +1,6 @@
 # Local speaking STT + listening TTS. Heavy (torch). Docker and host install via requirements.txt.
 # CI uses requirements-base.txt only. No GPU required.
+# Dockerfile installs torch from the official CPU wheel index before this file so pip
+# does not pull CUDA/cuDNN. On a bare host: pip install torch --index-url https://download.pytorch.org/whl/cpu
 pocket-tts>=2.1.0
 faster-whisper>=1.1.0,<2

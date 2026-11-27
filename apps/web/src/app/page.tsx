@@ -21,43 +21,43 @@ export default function LandingPage() {
 
       <section className="marketing-hero">
         <div>
-          <p className="eyebrow">Full IELTS · Academic and General Training</p>
-          <h1>See the band. Then see the work that moves it.</h1>
+          <p className="eyebrow">Northband · Full IELTS practice studio</p>
+          <h1>Northband</h1>
           <p className="lede">
-            Timed Listening, Reading, Writing, and Speaking. Listening and Reading are marked from answer keys.
-            Writing and Speaking get a practice band with quoted evidence — not an official IELTS score.
+            Timed Listening, Reading, Writing, and Speaking — plus a four-skill mock. Keys mark L/R. Writing and
+            Speaking get practice bands with quoted evidence. Not an official IELTS score.
           </p>
           <div className="cta-row">
             <Button href="/register" variant="amber" size="lg">
-              Start practising
+              Start free practice
             </Button>
             <Button href="/login" variant="ghost" size="lg">
-              I already have an account
+              Sign in
             </Button>
           </div>
         </div>
         <aside className="hero-preview" aria-hidden="true">
           <div className="preview-kicker">
-            <span>Academic Writing Task 2</span>
+            <span>Full mock report</span>
             <span>Practice estimate</span>
           </div>
           <p className="preview-band">6.5</p>
-          <p className="muted">Overall band · target 7.0</p>
+          <p className="muted">Overall · L 6.5 · R 7.0 · W 6.0 · S 6.5</p>
           <div className="preview-grid">
             <div>
-              <span>TR</span>
-              <strong>6.0</strong>
-            </div>
-            <div>
-              <span>CC</span>
+              <span>L</span>
               <strong>6.5</strong>
             </div>
             <div>
-              <span>LR</span>
+              <span>R</span>
               <strong>7.0</strong>
             </div>
             <div>
-              <span>GRA</span>
+              <span>W</span>
+              <strong>6.0</strong>
+            </div>
+            <div>
+              <span>S</span>
               <strong>6.5</strong>
             </div>
           </div>
@@ -122,6 +122,25 @@ export default function LandingPage() {
             </div>
           </li>
         </ol>
+      </section>
+
+      <section className="section">
+        <h2>Built for anyone preparing for IELTS.</h2>
+        <p className="lede">From first diagnostic sit to full mock week — one studio, clear next steps.</p>
+        <div className="feature-grid">
+          <article>
+            <h3>Onboard in two minutes</h3>
+            <p className="muted">Pick Academic or General Training, a target band, and an optional exam date. The weekly plan follows.</p>
+          </article>
+          <article>
+            <h3>Skill studios + drills</h3>
+            <p className="muted">Full papers under exam conditions, or short drills for TFNG, maps, Task 2, Part 2, and more.</p>
+          </article>
+          <article>
+            <h3>Four-skill mock</h3>
+            <p className="muted">Ordered L→R→W→S session with overall estimate, abandon/resume, and per-skill results review.</p>
+          </article>
+        </div>
       </section>
 
       <section className="section">

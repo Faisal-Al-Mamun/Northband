@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.agents.events import STAGE_LABELS, channel_for, get_redis
 from app.agents.graph import run_revision
 from app.auth.security import get_current_user
-from app.db.models import Attempt, ContentSet, EvaluationJob, StudyPlanItem, User
+from app.db.models import Attempt, ContentSet, EvaluationJob, MockSession, StudyPlanItem, User
 from app.db.session import get_db
 from app.queue import enqueue_evaluation
 from app.schemas.evaluations import (
@@ -27,6 +27,29 @@ from app.services.payload import read_job_payload, write_job_payload
 from app.services.stt import transcribe_audio
 
 router = APIRouter(tags=["evaluations"])
+
+
+async def _maybe_attach_mock(
+    db: AsyncSession,
+    *,
+    user: User,
+    mock_session_id: str | None,
+    skill: str,
+    job_id: str,
+) -> None:
+    if not mock_session_id:
+        return
+    try:
+        session_uuid = UUID(mock_session_id)
+    except ValueError:
+        return
+    session = await db.get(MockSession, session_uuid)
+    if session is None or session.user_id != user.id or session.status == "abandoned":
+        return
+    from app.routers.mocks import apply_job_to_session
+
+    await apply_job_to_session(db, session=session, skill=skill, job_id=job_id)
+    await db.commit()
 
 
 def _summary(job: EvaluationJob, attempt: Attempt | None = None) -> EvaluationSummary:
@@ -79,6 +102,13 @@ async def _create_objective(
         },
     )
     await enqueue_evaluation(str(job.id))
+    await _maybe_attach_mock(
+        db,
+        user=user,
+        mock_session_id=body.mock_session_id,
+        skill=skill,
+        job_id=str(job.id),
+    )
     return _summary(job)
 
 
@@ -128,9 +158,18 @@ async def create_writing(
             "parent_attempt_id": body.parent_attempt_id,
             "study_item_id": body.study_item_id,
             "bank_item_id": body.bank_item_id,
+            "mock_session_id": body.mock_session_id,
         },
     )
     await enqueue_evaluation(str(job.id))
+    attach_skill = "writing_task1" if body.task == "task1" else "writing"
+    await _maybe_attach_mock(
+        db,
+        user=user,
+        mock_session_id=body.mock_session_id,
+        skill=attach_skill,
+        job_id=str(job.id),
+    )
     return _summary(job)
 
 
@@ -142,6 +181,7 @@ async def create_speaking(
     transcript: str | None = Form(None, max_length=12000),
     parent_attempt_id: str | None = Form(None),
     bank_item_id: str | None = Form(None),
+    mock_session_id: str | None = Form(None),
     audio: UploadFile | None = File(None),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -174,9 +214,17 @@ async def create_speaking(
             "speaking_mode": speaking_mode if not transcript else ("audio" if audio_path else "text"),
             "parent_attempt_id": parent_attempt_id,
             "bank_item_id": bank_item_id,
+            "mock_session_id": mock_session_id,
         },
     )
     await enqueue_evaluation(str(job.id))
+    await _maybe_attach_mock(
+        db,
+        user=user,
+        mock_session_id=mock_session_id,
+        skill="speaking",
+        job_id=str(job.id),
+    )
     return _summary(job)
 
 

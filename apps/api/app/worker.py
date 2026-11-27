@@ -12,5 +12,8 @@ async def run_evaluation(ctx: dict, job_id: str) -> None:
 class WorkerSettings:
     functions = [run_evaluation]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
-    max_jobs = 4
+    max_jobs = 2  # Keep RAM bounded on Docker Desktop (torch + whisper share the host).
     job_timeout = 360
+    # If the worker process dies mid-job (OOM / Redis blip), ARQ should reclaim work.
+    allow_abort_jobs = True
+    keep_result = 3600

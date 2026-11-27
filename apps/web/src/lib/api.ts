@@ -11,6 +11,8 @@ import type {
   RevisionResult,
   StudyPlanItem,
   User,
+  VocabDeck,
+  VocabCard,
 } from "./types";
 
 const API =
@@ -112,6 +114,7 @@ export const api = {
     parent_attempt_id?: string;
     study_item_id?: string;
     bank_item_id?: string;
+    mock_session_id?: string;
   }) =>
     request<EvaluationSummary>("/evaluations/writing", {
       method: "POST",
@@ -155,6 +158,12 @@ export const api = {
       `/progress/study-plan/${id}/drill`,
       { method: "POST" },
     ),
+  vocab: () => request<VocabDeck>("/progress/vocab"),
+  reviewVocab: (id: string, grade: "again" | "hard" | "good" | "easy") =>
+    request<VocabCard>(`/progress/vocab/${id}/review`, {
+      method: "POST",
+      body: JSON.stringify({ grade }),
+    }),
   reviseEvaluation: (id: string, span?: string) =>
     request<RevisionResult>(`/evaluations/${id}/revise`, {
       method: "POST",
@@ -180,10 +189,13 @@ export const api = {
   getContentSet: (id: string, includeTranscript = false) =>
     request<ContentSetDetail>(`/content/sets/${id}?include_transcript=${includeTranscript}`),
   prepareListeningAudio: (id: string) =>
-    request<{ assets: { id: string; filename: string; duration_sec: number; ready: boolean }[] }>(
-      `/content/sets/${id}/prepare-audio`,
-      { method: "POST" },
-    ),
+    request<{
+      assets: { id: string; filename: string; duration_sec: number; ready: boolean; section?: string }[];
+      ready_count?: number;
+      total?: number;
+      partial?: boolean;
+      preparing?: boolean;
+    }>(`/content/sets/${id}/prepare-audio`, { method: "POST" }),
   listMockBlueprints: (module?: string) => {
     const q = module ? `?module=${encodeURIComponent(module)}` : "";
     return request<MockBlueprint[]>(`/mocks/blueprints${q}`);
@@ -201,4 +213,6 @@ export const api = {
     }),
   refreshMock: (id: string) =>
     request<MockSession>(`/mocks/sessions/${id}/refresh`, { method: "POST" }),
+  abandonMock: (id: string) =>
+    request<MockSession>(`/mocks/sessions/${id}/abandon`, { method: "POST" }),
 };

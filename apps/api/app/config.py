@@ -51,9 +51,11 @@ class Settings(BaseSettings):
     agent_coach: str = ""
     agent_bank: str = ""
 
-    # Listening TTS: pocket → macOS say → Windows SAPI. Never use sine tones.
+    # Listening TTS: say → SAPI → edge → pocket. Never use sine tones.
+    # Prefer TTS_ENGINE=edge on Docker/Linux CPU; pocket is ~0.01x realtime there.
     tts_engine: str = "auto"
-    tts_warmup_on_start: bool = True
+    # Off by default: full-bank TTS warmup OOMs Docker Desktop. Prepare on first Listening sit.
+    tts_warmup_on_start: bool = False
 
     app_public_url: str = "http://localhost:3000"
     smtp_host: str = ""

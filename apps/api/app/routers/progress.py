@@ -11,6 +11,7 @@ from datetime import date
 
 from app.progress.exam_plan import exam_week_plan, weakest_focus
 from app.scoring.raw_to_band import is_full_paper, overall_ielts_band, recency_weighted_band
+from app.progress.vocab import list_vocab_cards, review_vocab_card, vocab_summary
 from app.schemas.evaluations import (
     DrillStartResponse,
     ProgressPoint,
@@ -18,7 +19,11 @@ from app.schemas.evaluations import (
     SkillBreakdown,
     StudyPlanItemOut,
     StudyPlanUpdate,
+    VocabCardOut,
+    VocabDeckOut,
+    VocabReviewIn,
 )
+from sqlalchemy.orm.attributes import flag_modified
 
 router = APIRouter(prefix="/progress", tags=["progress"])
 
@@ -121,7 +126,7 @@ async def progress_summary(
         weekly_plan = exam_week_plan(days_to_exam, focus_skill, weakest_qtype)
     return ProgressSummary(
         target_band=user.target_band,
-        latest_overall=attempts[-1].overall_band if attempts else None,
+        latest_overall=overall.get("overall_band"),
         attempt_count=len(attempts),
         series=series[-30:],
         skills=skills,
@@ -244,6 +249,54 @@ async def start_drill(
         task=task,
         prompt=prompt,
     )
+
+
+@router.get("/vocab", response_model=VocabDeckOut)
+async def get_vocab_deck(
+    user: User = Depends(get_current_user),
+) -> VocabDeckOut:
+    summary = vocab_summary(user.coach_profile)
+    return VocabDeckOut(
+        total=int(summary["total"]),
+        due=int(summary["due"]),
+        cards=[VocabCardOut(**_card_out(card)) for card in summary["cards"]],
+    )
+
+
+@router.post("/vocab/{card_id}/review", response_model=VocabCardOut)
+async def review_vocab(
+    card_id: str,
+    body: VocabReviewIn,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> VocabCardOut:
+    try:
+        profile = review_vocab_card(user.coach_profile, card_id, body.grade)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Card not found") from exc
+    user.coach_profile = profile
+    flag_modified(user, "coach_profile")
+    await db.commit()
+    card = next((item for item in list_vocab_cards(profile) if str(item.get("id")) == card_id), None)
+    if card is None:
+        raise HTTPException(status_code=404, detail="Card not found")
+    return VocabCardOut(**_card_out(card))
+
+
+def _card_out(card: dict) -> dict:
+    return {
+        "id": str(card.get("id") or ""),
+        "front": str(card.get("front") or ""),
+        "back": str(card.get("back") or ""),
+        "kind": str(card.get("kind") or "upgrade"),
+        "skill": str(card.get("skill") or "writing"),
+        "ease": float(card.get("ease") or 2.5),
+        "interval_days": int(card.get("interval_days") or 0),
+        "reps": int(card.get("reps") or 0),
+        "lapses": int(card.get("lapses") or 0),
+        "due_at": card.get("due_at"),
+        "last_grade": card.get("last_grade"),
+    }
 
 
 @router.get("/llm-usage")

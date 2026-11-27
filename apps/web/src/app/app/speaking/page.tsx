@@ -1,12 +1,13 @@
 "use client";
 
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { formatClock } from "@/lib/labels";
 import { Button, Chip, RecordButton } from "@/components/ui/Button";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { PageHeader, PageSkeleton } from "@/components/ui/PageHeader";
 import { ExamPrompt } from "@/components/ExamPrompt";
+import { ProductiveSkillHub } from "@/components/ProductiveSkillHub";
 import {
   SPEAKING_SETS,
   SPEAK_LIMITS,
@@ -44,7 +45,7 @@ function pickMime(): string {
   return types.find((type) => typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(type)) || "";
 }
 
-export default function SpeakingPage() {
+function SpeakingExam() {
   const router = useRouter();
   const [module, setModule] = useState<"academic" | "general">("academic");
   const [task, setTask] = useState<SpeakingPart>("part1");
@@ -70,6 +71,8 @@ export default function SpeakingPage() {
   const [prepLeft, setPrepLeft] = useState(60);
   const [phase, setPhase] = useState<Phase>("intro");
   const [qIndex, setQIndex] = useState(0);
+  const [questionBeat, setQuestionBeat] = useState(0);
+  const [examinerPause, setExaminerPause] = useState(false);
   const [parentId, setParentId] = useState<string | undefined>();
   const [mockSessionId, setMockSessionId] = useState<string | null>(null);
   const packSeq = useRef(0);
@@ -77,6 +80,7 @@ export default function SpeakingPage() {
   const chunks = useRef<Blob[]>([]);
   const starting = useRef(false);
   const questions = speakingQuestions(task, pack);
+  const questionBudget = task === "part3" ? 45 : 25;
   const cueCheck = cueCoverage(notes, pack);
   const spokenCue = cueCoverage(transcript, pack);
   const part3Check = part3Abstract(transcript);
@@ -200,6 +204,32 @@ export default function SpeakingPage() {
     setPhase("done");
   }, [stageElapsed, recording, speakLimit, fullTest, task, phase]);
 
+  // Part 1 / Part 3 turn-taking: one examiner question at a time, then auto-advance.
+  useEffect(() => {
+    if (!recording || phase === "prep" || task === "part2") return;
+    if (examinerPause) return;
+    if (qIndex >= questions.length - 1) return;
+    if (questionBeat < questionBudget) return;
+    setExaminerPause(true);
+    const id = window.setTimeout(() => {
+      setQIndex((value) => Math.min(questions.length - 1, value + 1));
+      setQuestionBeat(0);
+      setExaminerPause(false);
+    }, 1800);
+    return () => window.clearTimeout(id);
+  }, [questionBeat, recording, phase, task, qIndex, questions.length, questionBudget, examinerPause]);
+
+  useEffect(() => {
+    if (!recording || phase === "prep" || task === "part2" || examinerPause) return;
+    const id = window.setInterval(() => setQuestionBeat((value) => value + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [recording, phase, task, qIndex, examinerPause]);
+
+  useEffect(() => {
+    setQuestionBeat(0);
+    setExaminerPause(false);
+  }, [qIndex, task]);
+
   function resetAttempt() {
     recorder.current?.stop();
     setRecording(false);
@@ -210,6 +240,8 @@ export default function SpeakingPage() {
     setPrepLeft(60);
     setPhase("intro");
     setQIndex(0);
+    setQuestionBeat(0);
+    setExaminerPause(false);
     setNotes("");
     setError("");
     starting.current = false;
@@ -372,6 +404,7 @@ export default function SpeakingPage() {
     form.set("prompt", fullTest && !customPrompt ? formatFullSpeakingPrompt(pack) : prompt);
     if (parentId) form.set("parent_attempt_id", parentId);
     if (bankItemId) form.set("bank_item_id", bankItemId);
+    if (mockSessionId) form.set("mock_session_id", mockSessionId);
     if (mode === "transcript") form.set("transcript", transcript.trim());
     if (mode === "exam" && audioBlob) form.set("audio", audioBlob, "recording.webm");
     if (mode === "upload" && file) form.set("audio", file);
@@ -472,8 +505,8 @@ export default function SpeakingPage() {
               {fullTest && phase === "intro" && !recording && !audioBlob && (
                 <>
                   <p className="muted">
-                    The examiner will take you through Part 1, a cue-card long turn with one minute to prepare, then
-                    Part 3. The microphone stays on for the whole interview.
+                    The examiner asks one question at a time in Parts 1 and 3, then hands you a cue card with one minute
+                    to prepare for Part 2. The microphone stays on for the whole interview — about 11–14 minutes.
                   </p>
                   <Button onClick={() => void beginRecording()}>Start the interview</Button>
                 </>
@@ -533,14 +566,34 @@ export default function SpeakingPage() {
                   {recording && phase !== "prep" && (
                     <>
                       <p className="elapsed">{formatClock(stageElapsed)}</p>
+                      {task !== "part2" && questions.length > 1 && (
+                        <div className="interview-dots" aria-label={`Question ${qIndex + 1} of ${questions.length}`}>
+                          {questions.map((_, idx) => (
+                            <span
+                              key={`qdot-${idx}`}
+                              className={`interview-dot${idx === qIndex ? " is-on" : ""}${idx < qIndex ? " is-done" : ""}`}
+                            />
+                          ))}
+                        </div>
+                      )}
                       {task === "part2" ? (
                         <p className="examiner-line">You may speak for one to two minutes. I will tell you when the time is up.</p>
-                      ) : currentQuestion ? (
+                      ) : examinerPause ? (
                         <p className="examiner-line" aria-live="polite">
-                          {task === "part1" && part1TopicAt(pack, qIndex)?.topic
-                            ? `${part1TopicAt(pack, qIndex)?.topic} ${currentQuestion}`
-                            : currentQuestion}
+                          Thank you. Next question…
                         </p>
+                      ) : currentQuestion ? (
+                        <div className="examiner-turn" aria-live="polite">
+                          <p className="examiner-badge">Examiner</p>
+                          <p className="examiner-line">
+                            {task === "part1" && part1TopicAt(pack, qIndex)?.topic
+                              ? `${part1TopicAt(pack, qIndex)?.topic} ${currentQuestion}`
+                              : currentQuestion}
+                          </p>
+                          <p className="muted">
+                            Answer now · about {Math.max(0, questionBudget - questionBeat)}s on this question
+                          </p>
+                        </div>
                       ) : null}
                     </>
                   )}
@@ -562,7 +615,15 @@ export default function SpeakingPage() {
                     </Button>
                   )}
                   {recording && task !== "part2" && qIndex < questions.length - 1 && (
-                    <Button variant="secondary" size="sm" onClick={() => setQIndex((value) => value + 1)}>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setQIndex((value) => value + 1);
+                        setQuestionBeat(0);
+                        setExaminerPause(false);
+                      }}
+                    >
                       Next question
                     </Button>
                   )}
@@ -732,5 +793,13 @@ export default function SpeakingPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function SpeakingPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <ProductiveSkillHub skill="speaking" Exam={SpeakingExam} />
+    </Suspense>
   );
 }

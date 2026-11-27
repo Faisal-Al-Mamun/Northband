@@ -6,8 +6,9 @@ import { useEffect, useState } from "react";
 import { api, setToken } from "@/lib/api";
 import type { User } from "@/lib/types";
 import { Button, Brand } from "@/components/ui/Button";
-import { IconAttempts, IconCoach, IconHome, IconListen, IconMock, IconProgress, IconRead, IconSettings, IconSpeak, IconWrite } from "@/components/ui/Icons";
+import { IconAttempts, IconCoach, IconHome, IconListen, IconMock, IconProgress, IconRead, IconSettings, IconSpeak, IconVocab, IconWrite } from "@/components/ui/Icons";
 import { StudioErrorBoundary } from "@/components/StudioErrorBoundary";
+import { PageSkeleton } from "@/components/ui/PageHeader";
 
 const groups = [
   {
@@ -20,6 +21,7 @@ const groups = [
       { href: "/app/speaking", label: "Speaking", icon: IconSpeak },
       { href: "/app/mock", label: "Full mock", icon: IconMock },
       { href: "/app/coach", label: "Coach", icon: IconCoach },
+      { href: "/app/vocab", label: "Vocabulary", icon: IconVocab },
     ],
   },
   {
@@ -32,11 +34,11 @@ const groups = [
 ];
 
 const tabs = [
+  { href: "/app", label: "Home", icon: IconHome },
   { href: "/app/listening", label: "Listen", icon: IconListen },
   { href: "/app/reading", label: "Read", icon: IconRead },
   { href: "/app/writing", label: "Write", icon: IconWrite },
-  { href: "/app/speaking", label: "Speak", icon: IconSpeak },
-  { href: "/app/mock", label: "Mock", icon: IconMock },
+  { href: "/app/progress", label: "Progress", icon: IconProgress },
 ];
 
 function active(pathname: string, href: string) {
@@ -58,16 +60,31 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     api
       .me()
-      .then(setUser)
+      .then((profile) => {
+        if (cancelled) return;
+        setUser(profile);
+        const onboarding = pathname.startsWith("/app/onboarding");
+        if (profile.target_band == null && !onboarding && pathname !== "/app/settings") {
+          router.replace("/app/onboarding");
+          return;
+        }
+        setReady(true);
+      })
       .catch(() => {
+        if (cancelled) return;
         setToken(null);
         router.replace("/login");
       });
-  }, [router]);
+    return () => {
+      cancelled = true;
+    };
+  }, [router, pathname]);
 
   function logout() {
     void api.logout().catch(() => undefined);
@@ -75,8 +92,27 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     router.replace("/");
   }
 
+  if (!ready) {
+    return (
+      <div className="shell shell-loading">
+        <main className="main" id="main">
+          <div className="canvas">
+            <PageSkeleton />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  const examFocus =
+    pathname.startsWith("/app/listening") ||
+    pathname.startsWith("/app/reading") ||
+    pathname.startsWith("/app/writing") ||
+    pathname.startsWith("/app/speaking") ||
+    pathname.startsWith("/app/mock");
+
   return (
-    <div className="shell">
+    <div className={`shell${examFocus ? " exam-shell" : ""}`}>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -122,9 +158,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div>
         <header className="mobile-bar">
           <Brand href="/app" />
-          <Link href="/app/settings" className="icon-btn" aria-label="Settings">
-            <IconSettings />
-          </Link>
+          <div className="mobile-bar-actions">
+            <Link href="/app/mock" className="icon-btn" aria-label="Full mock">
+              <IconMock />
+            </Link>
+            <Link href="/app/settings" className="icon-btn" aria-label="Settings">
+              <IconSettings />
+            </Link>
+          </div>
         </header>
         <main className="main" id="main">
           <div className="canvas">

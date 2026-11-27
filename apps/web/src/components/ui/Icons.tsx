@@ -106,3 +106,14 @@ export function IconMock(props: Props) {
     </>,
   );
 }
+
+export function IconVocab(props: Props) {
+  return svg(
+    props,
+    <>
+      <path d="M5 5.5h6.5v13H5z" />
+      <path d="M12.5 5.5H19v13h-6.5" />
+      <path d="M8.2 9h1.2M8.2 12h1.2M15 9h1.5M15 12h1.5" />
+    </>,
+  );
+}

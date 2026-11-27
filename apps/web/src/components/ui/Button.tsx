@@ -67,7 +67,7 @@ export function Chip({
 }: {
   selected?: boolean;
   children: ReactNode;
-  onClick: () => void;
+  onClick?: () => void;
   disabled?: boolean;
 }) {
   return (
@@ -76,7 +76,7 @@ export function Chip({
       className={`chip${selected ? " is-on" : ""}`}
       aria-pressed={selected}
       onClick={onClick}
-      disabled={disabled}
+      disabled={disabled || !onClick}
     >
       {children}
     </button>

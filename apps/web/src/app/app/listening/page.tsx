@@ -1,7 +1,13 @@
 "use client";
 
-import { ObjectivePractice } from "@/components/ObjectivePractice";
+import { Suspense } from "react";
+import { SkillHub } from "@/components/SkillHub";
+import { PageSkeleton } from "@/components/ui/PageHeader";
 
 export default function ListeningPage() {
-  return <ObjectivePractice skill="listening" />;
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <SkillHub skill="listening" />
+    </Suspense>
+  );
 }

@@ -1,15 +1,16 @@
 "use client";
 
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import type { NextPaper } from "@/lib/types";
 import { formatClock, recommendedMinutes, wordCount, writingChecks } from "@/lib/labels";
 import { formatWritingPrompt } from "@/lib/examPrompt";
 import { findTaskVisual, normalizeTaskVisual, visualFeatureLabels, type TaskVisualSpec } from "@/lib/taskVisuals";
 import { Button, Chip } from "@/components/ui/Button";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { PageHeader, PageSkeleton } from "@/components/ui/PageHeader";
 import { ExamPrompt } from "@/components/ExamPrompt";
+import { ProductiveSkillHub } from "@/components/ProductiveSkillHub";
 
 const bank = {
   academic: {
@@ -45,7 +46,7 @@ const bank = {
   },
 };
 
-export default function WritingPage() {
+function WritingExam() {
   const router = useRouter();
   const [module, setModule] = useState<"academic" | "general">("academic");
   const [task, setTask] = useState<"task1" | "task2">("task2");
@@ -240,12 +241,13 @@ export default function WritingPage() {
 
   useEffect(() => {
     if (submittedRef.current || pending) return;
-    if (running && remaining <= 0 && words >= 20) {
+    // Hand in whatever is on the page when time expires — under-length papers still get scored with exam ceilings.
+    if (running && remaining <= 0 && essay.trim().length > 0) {
       submittedRef.current = true;
       setRunning(false);
       void submit();
     }
-  }, [remaining, running, pending, words]);
+  }, [remaining, running, pending, essay]);
 
   useEffect(() => {
     try {
@@ -278,6 +280,7 @@ export default function WritingPage() {
         parent_attempt_id: parentId,
         study_item_id: studyItemId,
         bank_item_id: bankItemId,
+        mock_session_id: mockSessionId || undefined,
       });
       try {
         window.sessionStorage.removeItem(`nb-write-${bankItemId || "local"}-${task}`);
@@ -597,13 +600,21 @@ export default function WritingPage() {
               Allow spellcheck (computer-delivered IELTS does not)
             </label>
           )}
-          {remaining <= 0 && words < 20 && (
-            <p className="error">Time is up. Add a little more text (20+ words) to submit this paper.</p>
+          {remaining <= 0 && !essay.trim() && (
+            <p className="error">Time is up. Type at least a few words so the paper can be handed in.</p>
           )}
           {error && <p className="error">{error}</p>}
         </div>
       </div>
       )}
     </div>
+  );
+}
+
+export default function WritingPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <ProductiveSkillHub skill="writing" Exam={WritingExam} />
+    </Suspense>
   );
 }

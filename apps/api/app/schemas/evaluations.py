@@ -14,10 +14,11 @@ class WritingEvaluationCreate(BaseModel):
     module: Module
     task: WritingTask
     prompt: str = Field(min_length=10, max_length=4000)
-    essay: str = Field(min_length=20, max_length=8000)
+    essay: str = Field(min_length=1, max_length=8000)
     parent_attempt_id: str | None = None
     study_item_id: str | None = None
     bank_item_id: str | None = None
+    mock_session_id: str | None = None
 
 
 class SpeakingEvaluationCreate(BaseModel):
@@ -116,3 +117,27 @@ class DrillStartResponse(BaseModel):
     skill: str
     task: str
     prompt: str
+
+
+class VocabCardOut(BaseModel):
+    id: str
+    front: str
+    back: str
+    kind: str = "upgrade"
+    skill: str = "writing"
+    ease: float = 2.5
+    interval_days: int = 0
+    reps: int = 0
+    lapses: int = 0
+    due_at: str | None = None
+    last_grade: str | None = None
+
+
+class VocabDeckOut(BaseModel):
+    total: int
+    due: int
+    cards: list[VocabCardOut]
+
+
+class VocabReviewIn(BaseModel):
+    grade: Literal["again", "hard", "good", "easy"]

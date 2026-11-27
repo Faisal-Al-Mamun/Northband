@@ -979,6 +979,7 @@ async def persist_node(state: EvaluationState) -> EvaluationState:
                 criteria=(state.get("band_scores") or {}).get("criteria") or [],
                 skill=job.skill,
                 skill_band=(state.get("band_scores") or {}).get("overall_band"),
+                vocabulary_upgrades=(state.get("grammar_analysis") or {}).get("vocabulary_upgrades") or [],
             )
             flag_modified(user, "coach_profile")
         study_item_id = extra.get("study_item_id")

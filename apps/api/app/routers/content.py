@@ -21,7 +21,7 @@ from app.schemas.content import (
     PassageOut,
     QuestionOut,
 )
-from app.services.listening_audio import ensure_filename_audio, prepare_set_audio
+from app.services.listening_audio import ensure_filename_audio, ensure_prepare_set_audio
 from app.services.tts import wav_is_playable
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -198,7 +198,8 @@ async def prepare_audio(
     if item.skill != "listening":
         return {"assets": []}
     try:
-        return await prepare_set_audio(set_id)
+        # Non-blocking: kick background TTS and return readiness so the studio can poll.
+        return await ensure_prepare_set_audio(set_id)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Could not prepare audio: {exc}") from exc
 

@@ -38,6 +38,7 @@ export function ListeningDesk({
   const [urls, setUrls] = useState<Record<string, string>>({});
   const [index, setIndex] = useState(0);
   const [phase, setPhase] = useState<"idle" | "preparing" | "ready" | "preview" | "playing" | "done">("idle");
+  const [prepProgress, setPrepProgress] = useState("");
   const [played, setPlayed] = useState<Record<string, boolean>>({});
   const [error, setError] = useState("");
   const [progress, setProgress] = useState(0);
@@ -63,17 +64,36 @@ export function ListeningDesk({
     setPlayed({});
     setProgress(0);
     setPhase("preparing");
+    setPrepProgress("");
     setError("");
 
     (async () => {
       try {
-        const prepared = await api.prepareListeningAudio(detail.id);
+        let prepared = await api.prepareListeningAudio(detail.id);
+        // Pocket TTS is budgeted per request; poll until every section is on disk.
+        for (let attempt = 0; attempt < 12; attempt += 1) {
+          const readyCount = prepared.ready_count ?? prepared.assets.filter((asset) => asset.ready).length;
+          const total = prepared.total ?? Math.max(prepared.assets.length, assets.length);
+          if (!cancelled) {
+            setPrepProgress(
+              prepared.partial
+                ? `Synthesizing… ${readyCount} of ${total} sections ready`
+                : `${readyCount} of ${total} sections ready`,
+            );
+          }
+          if (total > 0 && readyCount >= total) break;
+          await new Promise((resolve) => setTimeout(resolve, prepared.partial ? 2500 : 400));
+          prepared = await api.prepareListeningAudio(detail.id);
+        }
+        const readyAssets = prepared.assets.filter((asset) => asset.ready);
+        if (!readyAssets.length || readyAssets.length < assets.length) {
+          throw new Error(
+            `Listening audio is still preparing (${readyAssets.length}/${assets.length} sections). Wait a minute and open the paper again.`,
+          );
+        }
         const next: Record<string, string> = {};
-        const files = prepared.assets.length
-          ? prepared.assets.map((asset) => ({ id: asset.id, path: `/content/audio/${asset.filename}` }))
-          : assets.map((asset) => ({ id: asset.id, path: asset.url }));
-        for (const item of files) {
-          next[item.id] = await fetchAuthedBlobUrl(item.path);
+        for (const asset of readyAssets) {
+          next[asset.id] = await fetchAuthedBlobUrl(`/content/audio/${asset.filename}`);
         }
         if (cancelled) {
           Object.values(next).forEach((url) => URL.revokeObjectURL(url));
@@ -180,8 +200,9 @@ export function ListeningDesk({
 
       {phase === "preparing" && (
         <p className="muted">
-          Preparing the recording (Pocket TTS). The first run downloads the voice model and can take a few
+          Preparing the recording (Pocket TTS). The first run downloads the voice model and can take several
           minutes; later visits reuse the saved WAV files.
+          {prepProgress ? ` ${prepProgress}.` : ""}
         </p>
       )}
       {error && <p className="error">{error}</p>}

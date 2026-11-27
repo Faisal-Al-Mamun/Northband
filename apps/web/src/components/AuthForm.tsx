@@ -45,7 +45,7 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
               password,
             });
       setToken(payload.access_token);
-      router.push("/app");
+      router.push(mode === "register" ? "/app/onboarding" : "/app");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
@@ -93,7 +93,12 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
                 maxLength={72}
                 autoComplete={mode === "register" ? "new-password" : "current-password"}
               />
-              <button type="button" onClick={() => setShowPassword((value) => !value)}>
+              <button
+                type="button"
+                onClick={() => setShowPassword((value) => !value)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                aria-pressed={showPassword}
+              >
                 {showPassword ? "Hide" : "Show"}
               </button>
             </span>

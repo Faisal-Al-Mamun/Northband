@@ -211,8 +211,8 @@ export default function ResultsPage() {
           {(tools.pronunciation_is_proxy || item.skill === "speaking") && (
             <span>
               {tools.pronunciation_has_audio
-                ? "Pronunciation uses WAV pitch, voicing and energy plus a grapheme-to-phoneme proxy — not a trained phoneme ASR"
-                : "Pronunciation is a transcript grapheme-to-phoneme proxy — not an acoustic score"}
+                ? "Pronunciation is a practice estimate from WAV pitch, voicing, energy and a grapheme-phone proxy — not a trained examiner or phoneme ASR"
+                : "Pronunciation is a transcript proxy only — record audio for acoustic cues. Still not a trained examiner score."}
             </span>
           )}
         </div>
@@ -313,6 +313,27 @@ export default function ResultsPage() {
                   </p>
                   );
                 })()}
+              </div>
+            </div>
+          )}
+
+          {tab === "feedback" && !feedback && (
+            <div className="card section-gap">
+              <h2>Feedback</h2>
+              <p className="muted">
+                {item.status === "running" || item.status === "queued"
+                  ? "Coach notes appear when scoring finishes."
+                  : item.status === "failed"
+                    ? "This sit did not produce coach notes. Open Criteria or try the paper again."
+                    : "No coach summary for this sit yet. Check the Scorecard tab for marks and band notes."}
+              </p>
+              <div className="btn-row">
+                <Button href={`/app/${item.skill}`} variant="secondary" size="sm">
+                  Practise {skillLabel(item.skill)}
+                </Button>
+                <Button href="/app/coach" variant="ghost" size="sm">
+                  Open Coach
+                </Button>
               </div>
             </div>
           )}

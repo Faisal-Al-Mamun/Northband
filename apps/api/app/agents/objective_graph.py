@@ -283,7 +283,19 @@ async def synthesize(state: ObjectiveState) -> ObjectiveState:
             schema=FeedbackAgentOutput,
             job_id=UUID(state["job_id"]),
         )
-        feedback = coach.model_dump()
+        coach_data = coach.model_dump()
+        # Keep objective-shaped notes if the model (or mock) drifts into writing advice.
+        actions = coach_data.get("actions") or []
+        writingish = any(
+            str(action.get("drill_task") or "").startswith("task")
+            or "paragraph" in str(action.get("title") or "").lower()
+            for action in actions
+        )
+        skill = (state.get("content_skill") or state.get("skill") or "").lower()
+        if writingish and skill in {"reading", "listening"}:
+            pass
+        else:
+            feedback = coach_data
     except Exception:
         pass
 

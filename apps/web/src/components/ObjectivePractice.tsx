@@ -369,6 +369,7 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
     setError("");
     const search = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
     const mockId = search?.get("mock") || null;
+    const wantedSet = search?.get("set");
     const wantedType = search?.get("qtype");
     if (wantedType) setQtypeFocus(wantedType);
     Promise.all([
@@ -389,6 +390,10 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
           skill === "listening" ? mock?.blueprint?.listening_set_id : mock?.blueprint?.reading_set_id;
         if (mockSetId && ordered.some((item) => item.id === mockSetId)) {
           setSelectedId(mockSetId);
+          return;
+        }
+        if (wantedSet && ordered.some((item) => item.id === wantedSet)) {
+          setSelectedId(wantedSet);
           return;
         }
         if (wantedType) {
@@ -463,7 +468,7 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
 
   useEffect(() => {
     if (!running) return;
-    const id = window.setInterval(() => setRemaining((value) => value - 1), 1000);
+    const id = window.setInterval(() => setRemaining((value) => Math.max(0, value - 1)), 1000);
     return () => window.clearInterval(id);
   }, [running]);
 
@@ -477,9 +482,11 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
   }, [remaining, running, detail]);
 
   useEffect(() => {
-    if (mode === "exam" && detail && !awaitingStart) setRunning(true);
+    // Listening owns the exam clock via ListeningDesk (preview / first play).
+    // Starting it when the paper unlocks would burn time while audio is still preparing.
+    if (mode === "exam" && detail && !awaitingStart && skill !== "listening") setRunning(true);
     if (awaitingStart) setRunning(false);
-  }, [mode, detail?.id, awaitingStart]);
+  }, [mode, detail?.id, awaitingStart, skill]);
 
   useEffect(() => {
     if (!detail || submittedRef.current) return;
@@ -532,9 +539,9 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
     return detail.questions.filter((question) => !isFilled(answers[question.id]));
   }, [answers, detail]);
 
-  function unansweredFrom(fromId: string | undefined, direction: 1 | -1) {
+  function unansweredFrom(fromId: string | null | undefined, direction: 1 | -1) {
     if (!detail) return null;
-    return nextUnanswered(detail.questions, unanswered, fromId, direction);
+    return nextUnanswered(detail.questions, unanswered, fromId ?? undefined, direction);
   }
 
   function scrollToQuestion(id: string) {
@@ -866,7 +873,7 @@ export function ObjectivePractice({ skill }: { skill: "reading" | "listening" })
         />
       </label>
       <div className="btn-row sticky-actions">
-        <Button onClick={submit} loading={pending} disabled={locked && progress === 0}>
+        <Button onClick={() => void submit()} loading={pending} disabled={locked && progress === 0}>
           Submit for marking
         </Button>
         <Button href="/app" variant="ghost">

@@ -992,3 +992,20 @@ def test_audio_pronunciation_is_not_described_as_unheard():
     )
     assert "recording acoustics" in updated[0]["rationale"]
     assert "text proxy" not in updated[0]["rationale"]
+
+
+def test_acoustic_silence_caps_pronunciation():
+    criteria = [{"criterion": "Pronunciation", "band": 7.0, "rationale": "clear"}]
+    updated, warnings = apply_exam_ceilings(
+        criteria,
+        skill="speaking",
+        module="academic",
+        task="part2",
+        tools={
+            "pronunciation_has_audio": True,
+            "acoustic_silence_ratio": 0.7,
+            "word_count": 80,
+        },
+    )
+    assert updated[0]["band"] == 5.5
+    assert any("silence" in item for item in warnings)

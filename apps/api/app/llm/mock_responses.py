@@ -1,7 +1,24 @@
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
+
+
+def _skill_hint(user: str) -> str:
+    try:
+        payload = json.loads(user)
+        if isinstance(payload, dict):
+            skill = str(payload.get("skill") or "").lower()
+            if skill in {"reading", "listening", "writing", "speaking"}:
+                return skill
+    except Exception:
+        pass
+    lowered = user.lower()
+    for skill in ("listening", "reading", "speaking", "writing"):
+        if f'"skill": "{skill}"' in lowered or f'"skill":"{skill}"' in lowered:
+            return skill
+    return ""
 
 
 def _word_count(text: str) -> int:
@@ -131,6 +148,34 @@ def mock_json_for_agent(agent: str, user: str) -> dict[str, Any]:
             "scoring_notes": "Fallback scorer; replace with a live provider for examiner-style rationale.",
         }
     if agent == "feedback":
+        skill = _skill_hint(user)
+        if skill in {"reading", "listening"}:
+            return {
+                "strengths": [f"Attempted the {skill} paper under timed practice conditions"],
+                "weaknesses": ["Missed items need a second pass with the exact wording in the source"],
+                "actions": [
+                    {
+                        "title": f"Re-listen/re-read missed {skill} items",
+                        "detail": "For each miss, find the exact word or paraphrase that matches the key.",
+                        "skill_focus": "accuracy",
+                        "drill_prompt": f"Review your incorrect {skill} answers and write the evidence line next to each.",
+                        "drill_task": "set",
+                        "drill_skill": skill,
+                    },
+                    {
+                        "title": "Drill the weakest question type",
+                        "detail": "Run a short set focused on the qtype you missed most.",
+                        "skill_focus": "question_types",
+                        "drill_prompt": f"Practise the {skill} question type you missed, checking spelling and word limits.",
+                        "drill_task": "set",
+                        "drill_skill": skill,
+                    },
+                ],
+                "examiner_summary": (
+                    f"Objective {skill} attempt recorded. Treat this as accuracy practice; "
+                    "full-paper bands apply when the set is long enough."
+                ),
+            }
         return {
             "strengths": ["Clear attempt to answer the task", "Some useful topic vocabulary"],
             "weaknesses": ["Limited development of ideas", "Repetitive sentence openings"],

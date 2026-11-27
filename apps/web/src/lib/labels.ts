@@ -130,6 +130,7 @@ export function statusLabel(status: string, stage?: string | null) {
   if (status === "completed") return "Ready";
   if (status === "failed") return "Failed";
   if (status === "in_progress") return "In progress";
+  if (status === "abandoned") return "Abandoned";
   return status.replace(/_/g, " ");
 }
 
@@ -631,60 +632,74 @@ export function bandMeaning(skill: string, band: number) {
 
 const CRITERION_BANDS: Record<string, Record<number, string>> = {
   "Task Achievement": {
+    4: "Attempts the task but key features are missing or misread; format may be wrong.",
     5: "Partial coverage; format may be wrong; Academic overview missing or unclear.",
     6: "Addresses the task; some features or bullets thinner than others; overview may be limited.",
     7: "Clear overview or purpose; main features or bullets covered and grouped.",
     8: "Selects and groups key features; overview is clear; no irrelevance.",
+    9: "Fully satisfies all task requirements with precise selection and a sharp overview.",
   },
   "Task Response": {
+    4: "Barely addresses the task; position is unclear; ideas are undeveloped.",
     5: "Position unclear; ideas limited and repetitive; not all parts answered.",
     6: "Relevant position; all parts touched; ideas generally extended but uneven.",
     7: "Clear position throughout; ideas extended and supported.",
     8: "Well-developed, relevant ideas; all parts fully addressed.",
+    9: "Fully addresses all parts with a precise, well-supported position throughout.",
   },
   "Coherence and Cohesion": {
+    4: "Information is hard to follow; linking is rare or confusing; little paragraphing.",
     5: "Organisation is weak; linking is mechanical; paragraphing may be missing.",
     6: "Generally coherent; linking can be repetitive; paragraphs usually logical.",
     7: "Logical organisation; flexible cohesive devices; each paragraph has a topic.",
     8: "Sequences ideas logically; cohesion is managed; paragraphing is appropriate.",
+    9: "Cohesion is seamless; paragraphing and referencing feel effortless.",
   },
   "Lexical Resource": {
+    4: "Very limited vocabulary; heavy repetition; frequent wrong word choice.",
     5: "Limited vocabulary; repetition; errors may cause difficulty.",
     6: "Adequate range; less-common words attempted with some inaccuracy.",
     7: "Sufficient range; some less-common items; occasional collocation slips.",
     8: "Wide range used flexibly; skillful collocation; rare slips.",
+    9: "Full flexibility and precision; natural idiomatic control throughout.",
   },
   "Grammatical Range and Accuracy": {
+    4: "Short, simple sentences dominate; errors often block meaning.",
     5: "Limited range; frequent errors; meaning may be unclear.",
     6: "Mix of simple and complex forms; errors rarely block meaning.",
     7: "Variety of complex structures; frequent error-free sentences.",
     8: "Wide range; most sentences error-free; only occasional slips.",
+    9: "Full range used accurately and appropriately; rare non-systematic slips.",
   },
   "Fluency and Coherence": {
+    4: "Long pauses and breakdowns; can only manage short turns on familiar topics.",
     5: "Speech is slow; frequent self-correction; can talk but with difficulty.",
     6: "Willing to speak at length; occasional hesitation; generally coherent.",
     7: "Speaks at length with little effort; ideas flow; a range of connectives.",
     8: "Fluent with only occasional hesitation; topics developed coherently.",
+    9: "Fully fluent; develops topics coherently with natural discourse markers.",
   },
   Pronunciation: {
+    4: "Often unintelligible; the listener has to ask for repetition.",
     5: "Mispronunciations are frequent; the listener often has to adjust.",
     6: "Understood throughout; some sounds reduce clarity at times.",
     7: "Easy to understand; some L1 influence; useful chunking and stress.",
     8: "Easy to understand throughout; L1 influence barely affects meaning.",
+    9: "Precise and effortless for the listener; full control of features.",
   },
 };
 
 export function criterionDescriptor(criterion: string, band: number) {
-  const whole = Math.min(8, Math.max(5, Math.round(band)));
+  const whole = Math.min(9, Math.max(4, Math.round(band)));
   const table = CRITERION_BANDS[criterion] || CRITERION_BANDS[criterion.replace(" and ", " and ")];
   if (table?.[whole]) return table[whole];
-  if (criterion.toLowerCase().includes("task achievement")) return CRITERION_BANDS["Task Achievement"][whole];
-  if (criterion.toLowerCase().includes("task response")) return CRITERION_BANDS["Task Response"][whole];
-  if (criterion.toLowerCase().includes("fluency")) return CRITERION_BANDS["Fluency and Coherence"][whole];
-  if (criterion.toLowerCase().includes("pronunc")) return CRITERION_BANDS.Pronunciation[whole];
-  if (criterion.toLowerCase().includes("lexical")) return CRITERION_BANDS["Lexical Resource"][whole];
-  if (criterion.toLowerCase().includes("grammar")) return CRITERION_BANDS["Grammatical Range and Accuracy"][whole];
-  if (criterion.toLowerCase().includes("coherence")) return CRITERION_BANDS["Coherence and Cohesion"][whole];
+  if (criterion.toLowerCase().includes("task achievement")) return CRITERION_BANDS["Task Achievement"][whole] || "";
+  if (criterion.toLowerCase().includes("task response")) return CRITERION_BANDS["Task Response"][whole] || "";
+  if (criterion.toLowerCase().includes("fluency")) return CRITERION_BANDS["Fluency and Coherence"][whole] || "";
+  if (criterion.toLowerCase().includes("pronunc")) return CRITERION_BANDS.Pronunciation[whole] || "";
+  if (criterion.toLowerCase().includes("lexical")) return CRITERION_BANDS["Lexical Resource"][whole] || "";
+  if (criterion.toLowerCase().includes("grammar")) return CRITERION_BANDS["Grammatical Range and Accuracy"][whole] || "";
+  if (criterion.toLowerCase().includes("coherence")) return CRITERION_BANDS["Coherence and Cohesion"][whole] || "";
   return "";
 }
 

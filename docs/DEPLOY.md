@@ -44,7 +44,7 @@ Pass `-d` to either script to run detached.
 | Health | http://localhost:8000/health |
 | Ready (Postgres) | http://localhost:8000/ready |
 
-**First API image build is slow** (often 5–15 minutes). `faster-whisper` pulls PyTorch. That is expected. Rebuilds after that are much faster because `apps/api/.dockerignore` excludes `.venv` and caches. No GPU is used (`STT_DEVICE=cpu`, `STT_COMPUTE_TYPE=int8`).
+**First API image build is slow** (often 5–15 minutes). The Dockerfile installs **CPU-only** PyTorch from the official CPU wheel index, then `faster-whisper` / Pocket TTS. That avoids a ~1GB CUDA/cuDNN download this product never uses. Rebuilds after that are much faster because `apps/api/.dockerignore` excludes `.venv` and caches. No GPU is used (`STT_DEVICE=cpu`, `STT_COMPUTE_TYPE=int8`). Give Docker Desktop **at least 8 GB RAM** — torch + Next.js + Postgres on one laptop will OOM at 4 GB and can leave ARQ jobs stuck `in-progress`. Keep `TTS_WARMUP_ON_START=false` (default) so Listening audio is prepared on first sit, not at API boot.
 
 Whisper / Pocket TTS models download on first speaking or listening use and stay in the Compose volume `hfcache`.
 

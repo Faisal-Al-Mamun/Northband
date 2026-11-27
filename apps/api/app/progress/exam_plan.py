@@ -159,10 +159,24 @@ def exam_week_plan(
             "skill": "writing",
         },
         {
+            "title": "Vocabulary upgrades",
+            "detail": "Review due cards from your Writing/Speaking feedback (weak → stronger).",
+            "minutes": 15,
+            "href": "/app/vocab",
+            "skill": "vocabulary",
+        },
+        {
             "title": "Speaking Part 2+3",
             "detail": "Full cue card plus four abstract questions.",
             "minutes": 20,
             "href": "/app/speaking",
             "skill": "speaking",
+        },
+        {
+            "title": "Coach strategy lesson",
+            "detail": "One focused lesson on your weakest question type or criterion.",
+            "minutes": 20,
+            "href": "/app/coach",
+            "skill": "coach",
         },
     ]

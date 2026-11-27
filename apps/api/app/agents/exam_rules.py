@@ -154,6 +154,21 @@ def apply_exam_ceilings(
                 if "pronunciation" in str(row.get("criterion") or "").lower():
                     row["rationale"] = (str(row.get("rationale") or "") + suffix).strip()
 
+        # Acoustic ceilings: still a proxy, but hard-cap when the WAV evidence is weak.
+        if tools.get("pronunciation_has_audio"):
+            silence = tools.get("acoustic_silence_ratio")
+            voiced = tools.get("acoustic_voiced_ratio")
+            phone_cov = tools.get("phone_coverage")
+            long_pauses = tools.get("acoustic_long_pause_count")
+            if isinstance(silence, (int, float)) and silence >= 0.55:
+                _cap("Pronunciation", 5.5, f"recording is mostly silence ({silence:.0%})")
+            if isinstance(voiced, (int, float)) and voiced > 0 and voiced < 0.25:
+                _cap("Pronunciation", 5.5, f"very low voiced ratio ({voiced:.0%})")
+            if isinstance(phone_cov, (int, float)) and phone_cov < 0.35 and (tools.get("word_count") or 0) >= 30:
+                _cap("Pronunciation", 6.0, f"low prompt-phone coverage ({phone_cov:.0%})")
+            if isinstance(long_pauses, (int, float)) and long_pauses >= 8 and (tools.get("word_count") or 0) >= 40:
+                _cap("Pronunciation", 6.0, f"many long pauses ({int(long_pauses)})")
+
     return rows, warnings
 
 

@@ -19,5 +19,7 @@ openai>=1.75.0
 google-genai>=1.12.1
 aiofiles>=24.1.0
 mutagen>=1.47.0
+# Fast neural TTS for Docker/Linux CPU (Pocket is ~0.01x realtime without a GPU).
+edge-tts>=7.0.0
 pytest>=8.3.5
 pytest-asyncio>=0.26.0

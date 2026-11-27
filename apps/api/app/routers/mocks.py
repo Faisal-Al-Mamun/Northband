@@ -16,6 +16,20 @@ from app.scoring.raw_to_band import overall_ielts_band
 
 router = APIRouter(prefix="/mocks", tags=["mocks"])
 
+SKILL_ORDER = ("listening", "reading", "writing", "speaking")
+ATTACHABLE = {"listening", "reading", "writing", "writing_task1", "speaking"}
+META_JOB_KEYS = {"_started_at", "_writing_sec", "_abandoned_at"}
+
+
+def _is_job_uuid(value: object) -> bool:
+    if not isinstance(value, str) or value.startswith("_"):
+        return False
+    try:
+        UUID(value)
+        return True
+    except ValueError:
+        return False
+
 
 def _blueprint_out(item: MockBlueprint | None) -> MockBlueprintOut | None:
     if item is None:
@@ -44,6 +58,70 @@ def _session_out(session: MockSession, blueprint: MockBlueprint | None = None) -
         confidence=session.confidence,
         blueprint=_blueprint_out(blueprint),
     )
+
+
+def _recompute_overall(session: MockSession, bands: dict) -> dict:
+    t1 = bands.get("writing_task1")
+    t2 = bands.get("writing")
+    if isinstance(t1, (int, float)) and isinstance(t2, (int, float)):
+        bands["writing"] = combine_writing_bands(t1, t2)
+    result = overall_ielts_band({k: bands.get(k) for k in SKILL_ORDER})
+    session.skill_bands = bands
+    flag_modified(session, "skill_bands")
+    session.overall_band = result["overall_band"]
+    session.confidence = result["confidence"]
+    return bands
+
+
+def _four_skills_ready(bands: dict, jobs: dict) -> bool:
+    has_listening = isinstance(bands.get("listening"), (int, float)) or _is_job_uuid(jobs.get("listening"))
+    has_reading = isinstance(bands.get("reading"), (int, float)) or _is_job_uuid(jobs.get("reading"))
+    has_writing = _is_job_uuid(jobs.get("writing")) and (
+        _is_job_uuid(jobs.get("writing_task1")) or isinstance(bands.get("writing"), (int, float))
+    )
+    has_speaking = isinstance(bands.get("speaking"), (int, float)) or _is_job_uuid(jobs.get("speaking"))
+    return bool(has_listening and has_reading and has_writing and has_speaking)
+
+
+async def apply_job_to_session(
+    db: AsyncSession,
+    *,
+    session: MockSession,
+    skill: str,
+    job_id: str,
+) -> MockSession:
+    """Attach an evaluation job to a mock session and advance skill order."""
+    if skill not in ATTACHABLE:
+        raise HTTPException(status_code=400, detail="Invalid skill")
+    job = await db.get(EvaluationJob, UUID(job_id))
+    if job is None or job.user_id != session.user_id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    jobs = dict(session.job_ids or {})
+    jobs[skill] = str(job.id)
+    session.job_ids = jobs
+    flag_modified(session, "job_ids")
+
+    attempt = await db.scalar(select(Attempt).where(Attempt.job_id == job.id))
+    bands = dict(session.skill_bands or {})
+    if attempt and attempt.overall_band is not None:
+        bands[skill] = attempt.overall_band
+
+    if skill == "writing_task1":
+        session.current_skill = "writing"
+    elif skill == "writing":
+        session.current_skill = "speaking"
+    elif skill in SKILL_ORDER and SKILL_ORDER.index(skill) < len(SKILL_ORDER) - 1:
+        session.current_skill = SKILL_ORDER[SKILL_ORDER.index(skill) + 1]
+    elif skill == "speaking":
+        session.current_skill = "done"
+
+    bands = _recompute_overall(session, bands)
+    if _four_skills_ready(bands, jobs) and all(
+        isinstance(bands.get(k), (int, float)) for k in SKILL_ORDER
+    ):
+        session.status = "completed"
+        session.current_skill = "done"
+    return session
 
 
 @router.get("/blueprints", response_model=list[MockBlueprintOut])
@@ -125,44 +203,35 @@ async def attach_job(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> MockSessionOut:
-    if skill not in {"listening", "reading", "writing", "writing_task1", "speaking"}:
-        raise HTTPException(status_code=400, detail="Invalid skill")
     session = await db.get(MockSession, session_id)
     if session is None or session.user_id != user.id:
         raise HTTPException(status_code=404, detail="Mock session not found")
-    job = await db.get(EvaluationJob, UUID(job_id))
-    if job is None or job.user_id != user.id:
-        raise HTTPException(status_code=404, detail="Job not found")
+    if session.status == "abandoned":
+        raise HTTPException(status_code=400, detail="Mock session was abandoned")
+    await apply_job_to_session(db, session=session, skill=skill, job_id=job_id)
+    await db.commit()
+    await db.refresh(session)
+    blueprint = await db.get(MockBlueprint, session.blueprint_id) if session.blueprint_id else None
+    return _session_out(session, blueprint)
+
+
+@router.post("/sessions/{session_id}/abandon", response_model=MockSessionOut)
+async def abandon_session(
+    session_id: UUID,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> MockSessionOut:
+    session = await db.get(MockSession, session_id)
+    if session is None or session.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Mock session not found")
+    if session.status == "completed":
+        raise HTTPException(status_code=400, detail="Completed mocks cannot be abandoned")
     jobs = dict(session.job_ids or {})
-    jobs[skill] = str(job.id)
+    jobs["_abandoned_at"] = datetime.now(UTC).isoformat()
     session.job_ids = jobs
     flag_modified(session, "job_ids")
-
-    attempt = await db.scalar(select(Attempt).where(Attempt.job_id == job.id))
-    bands = dict(session.skill_bands or {})
-    if attempt and attempt.overall_band is not None:
-        bands[skill] = attempt.overall_band
-        session.skill_bands = bands
-        flag_modified(session, "skill_bands")
-
-    order = ["listening", "reading", "writing", "speaking"]
-    if skill == "writing_task1":
-        session.current_skill = "writing"
-    elif skill in order and order.index(skill) < len(order) - 1:
-        session.current_skill = order[order.index(skill) + 1]
-    elif skill in order:
-        session.current_skill = "done"
-        session.status = "completed"
-
-    writing_bands = [bands[k] for k in ("writing_task1", "writing") if isinstance(bands.get(k), (int, float))]
-    if len(writing_bands) == 2:
-        bands["writing"] = combine_writing_bands(writing_bands[0], writing_bands[1])
-        session.skill_bands = bands
-        flag_modified(session, "skill_bands")
-
-    result = overall_ielts_band({k: bands.get(k) for k in order})
-    session.overall_band = result["overall_band"]
-    session.confidence = result["confidence"]
+    session.status = "abandoned"
+    session.current_skill = "done"
     await db.commit()
     await db.refresh(session)
     blueprint = await db.get(MockBlueprint, session.blueprint_id) if session.blueprint_id else None
@@ -179,23 +248,18 @@ async def refresh_bands(
     if session is None or session.user_id != user.id:
         raise HTTPException(status_code=404, detail="Mock session not found")
     bands = dict(session.skill_bands or {})
-    for skill, job_id in (session.job_ids or {}).items():
+    jobs = dict(session.job_ids or {})
+    for skill, job_id in jobs.items():
+        if skill in META_JOB_KEYS or not _is_job_uuid(job_id):
+            continue
         job = await db.get(EvaluationJob, UUID(job_id))
         if not job:
             continue
         attempt = await db.scalar(select(Attempt).where(Attempt.job_id == job.id))
         if attempt and attempt.overall_band is not None:
             bands[skill] = attempt.overall_band
-    writing_bands = [bands[k] for k in ("writing_task1", "writing") if isinstance(bands.get(k), (int, float))]
-    if len(writing_bands) == 2:
-        bands["writing"] = combine_writing_bands(writing_bands[0], writing_bands[1])
-    session.skill_bands = bands
-    flag_modified(session, "skill_bands")
-    result = overall_ielts_band({k: bands.get(k) for k in ("listening", "reading", "writing", "speaking")})
-    session.overall_band = result["overall_band"]
-    session.confidence = result["confidence"]
-    four = ("listening", "reading", "writing", "speaking")
-    if all(isinstance(bands.get(k), (int, float)) for k in four):
+    bands = _recompute_overall(session, bands)
+    if session.status != "abandoned" and all(isinstance(bands.get(k), (int, float)) for k in SKILL_ORDER):
         session.status = "completed"
         session.current_skill = "done"
     await db.commit()

@@ -59,17 +59,25 @@ export default function HomePage() {
         title={greeting(user?.display_name)}
         lede={
             firstRun
-            ? "Start with Listening — 40 questions, marked from keys. Then Reading, Writing, and Speaking."
+            ? "Open a skill studio or sit a full mock. Listening and Reading are marked from keys; Writing and Speaking return practice bands with evidence."
             : gap != null && gap > 0
               ? `${gap.toFixed(1)} away from your target of ${progress?.target_band?.toFixed(1)}. These are practice estimates, not official IELTS scores.`
               : "Pick up where you left off. Charts are AI practice estimates, not official IELTS scores."
         }
         action={
           firstRun ? (
-            <Button href="/app/listening">Start with Listening</Button>
+            <div className="btn-row">
+              <Button href="/app/listening">Listening studio</Button>
+              <Button href="/app/mock" variant="secondary">
+                Full mock
+              </Button>
+            </div>
           ) : (
             <div className="btn-row">
               <Button href="/app/mock">Full mock</Button>
+              <Button href="/app/vocab" variant="secondary">
+                Vocabulary
+              </Button>
               <Button href="/app/coach" variant="secondary">
                 Coach
               </Button>
@@ -81,10 +89,10 @@ export default function HomePage() {
       {firstRun ? (
         <>
           <EmptyState
-            title="Recommended first sit"
-            body="Listening is the shortest path to a scorecard. Keys mark the paper. Then try Reading, or a Writing task."
+            title="Your IELTS prep path"
+            body="Start with a skill studio (exam paper or drill), or sit a four-skill mock when you want the full day shape."
           >
-            <div className="btn-row">
+            <div className="btn-row wrap">
               <Button href="/app/listening" size="lg">
                 Listening
               </Button>
@@ -92,7 +100,13 @@ export default function HomePage() {
                 Reading
               </Button>
               <Button href="/app/writing" variant="secondary" size="lg">
-                Writing Task 2
+                Writing
+              </Button>
+              <Button href="/app/speaking" variant="secondary" size="lg">
+                Speaking
+              </Button>
+              <Button href="/app/mock" variant="amber" size="lg">
+                Full mock
               </Button>
             </div>
           </EmptyState>

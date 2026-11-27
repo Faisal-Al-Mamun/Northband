@@ -43,8 +43,10 @@ services:
       DATABASE_URL_SYNC: postgresql+psycopg://northband:northband@postgres:5432/northband
       REDIS_URL: redis://redis:6379/0
       UPLOAD_DIR: /app/uploads
-      # Docker Desktop bind mounts often miss inotify on macOS and Windows
-      WATCHFILES_FORCE_POLLING: "true"
+      # Pocket TTS is ~0.01x realtime on Docker Desktop CPUs; Edge neural is usable.
+      TTS_ENGINE: edge
+      # Prefer native FS events; forced polling can OOM Docker Desktop with torch loaded.
+      WATCHFILES_FORCE_POLLING: "false"
     ports:
       - "8000:8000"
     volumes:
@@ -68,7 +70,9 @@ services:
       timeout: 5s
       retries: 12
       start_period: 45s
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    # No --reload by default: watchfiles can OOM Docker Desktop once torch is loaded.
+    # For live reload: docker compose run --rm api uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
 
   worker:
     build:
@@ -99,8 +103,10 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: same-origin
       API_PROXY_TARGET: http://api:8000
-      WATCHPACK_POLLING: "true"
-      CHOKIDAR_USEPOLLING: "true"
+      # Polling watchers spike RAM on Docker Desktop; prefer native events when available.
+      WATCHPACK_POLLING: "false"
+      CHOKIDAR_USEPOLLING: "false"
+      NODE_OPTIONS: "--max-old-space-size=1536"
     ports:
       - "3000:3000"
     volumes:

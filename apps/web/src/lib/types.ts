@@ -7,6 +7,26 @@ export type User = {
   exam_date?: string | null;
 };
 
+export type VocabCard = {
+  id: string;
+  front: string;
+  back: string;
+  kind: string;
+  skill: string;
+  ease: number;
+  interval_days: number;
+  reps: number;
+  lapses: number;
+  due_at?: string | null;
+  last_grade?: string | null;
+};
+
+export type VocabDeck = {
+  total: number;
+  due: number;
+  cards: VocabCard[];
+};
+
 export type EvaluationSummary = {
   id: string;
   skill: string;

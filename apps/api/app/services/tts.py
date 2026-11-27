@@ -1,11 +1,14 @@
 """Listening audio synthesis.
 
-Primary engine is Kyutai Pocket TTS (CPU). Falls back to macOS `say`,
-then Windows SAPI. Recordings are always real speech — never a sine tone.
+Engines (auto): macOS `say` → Windows SAPI → Edge neural TTS → Pocket TTS.
+Pocket is excellent but ~0.01x realtime on typical Docker CPUs; Edge is the
+practical default for Linux containers. Recordings are always real speech —
+never a sine tone. Drop-in human WAVs still win when present.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import struct
@@ -62,6 +65,49 @@ POCKET_VOICES = {
     "aisha": "mary",
     "ben": "paul",
     "pat": "alba",
+}
+
+# Microsoft Edge neural voices — fast on CPU Docker vs Pocket (~0.01x realtime).
+EDGE_VOICES = {
+    "en-GB": {
+        "narrator": "en-GB-RyanNeural",
+        "advisor": "en-GB-SoniaNeural",
+        "officer": "en-GB-ThomasNeural",
+        "receptionist": "en-GB-LibbyNeural",
+        "reception": "en-GB-LibbyNeural",
+        "student": "en-GB-MaisieNeural",
+        "mina": "en-GB-SoniaNeural",
+        "guide": "en-GB-RyanNeural",
+        "tutor": "en-GB-SoniaNeural",
+        "sara": "en-GB-LibbyNeural",
+        "tom": "en-GB-ThomasNeural",
+        "lecturer": "en-GB-RyanNeural",
+        "professor": "en-GB-RyanNeural",
+        "agent": "en-GB-ThomasNeural",
+        "clerk": "en-GB-SoniaNeural",
+        "visitor": "en-GB-MaisieNeural",
+        "lisa": "en-GB-LibbyNeural",
+        "default_female": "en-GB-SoniaNeural",
+        "default_male": "en-GB-RyanNeural",
+    },
+    "en-AU": {
+        "narrator": "en-AU-WilliamNeural",
+        "receptionist": "en-AU-NatashaNeural",
+        "reception": "en-AU-NatashaNeural",
+        "student": "en-AU-WilliamNeural",
+        "default_female": "en-AU-NatashaNeural",
+        "default_male": "en-AU-WilliamNeural",
+    },
+    "en-US": {
+        "narrator": "en-US-GuyNeural",
+        "tutor": "en-US-JennyNeural",
+        "sara": "en-US-JennyNeural",
+        "student": "en-US-AnaNeural",
+        "tom": "en-US-ChristopherNeural",
+        "lecturer": "en-US-GuyNeural",
+        "default_female": "en-US-JennyNeural",
+        "default_male": "en-US-GuyNeural",
+    },
 }
 
 SAY_VOICES = {
@@ -218,6 +264,17 @@ def pocket_voice_for(role: str) -> str:
     return POCKET_VOICES.get(_role_key(role), "alba")
 
 
+def edge_voice_for(role: str, accent: str) -> str:
+    table = EDGE_VOICES.get(accent) or EDGE_VOICES["en-GB"]
+    key = _role_key(role)
+    if key in table:
+        return table[key]
+    # Alternate unused defaults by role hash so dialogues keep contrast.
+    female = table.get("default_female", "en-GB-SoniaNeural")
+    male = table.get("default_male", "en-GB-RyanNeural")
+    return female if sum(ord(c) for c in key) % 2 == 0 else male
+
+
 def say_voice_for(role: str, accent: str) -> str:
     table = SAY_VOICES.get(accent) or SAY_VOICES["en-GB"]
     default = "Daniel" if accent == "en-GB" else "Karen" if accent == "en-AU" else "Samantha"
@@ -253,9 +310,18 @@ def _render_pocket(turns: list[tuple[str, str]]) -> tuple[bytes, int] | None:
         try:
             model = _load_pocket()
             chunks: list[tuple[bytes, int]] = []
-            for role, text in turns:
+            total = len(turns)
+            for index, (role, text) in enumerate(turns, start=1):
                 voice = pocket_voice_for(role)
                 state = _pocket_state(voice)
+                logger.info(
+                    "Pocket TTS turn %s/%s role=%s voice=%s chars=%s",
+                    index,
+                    total,
+                    role,
+                    voice,
+                    len(text),
+                )
                 audio = model.generate_audio(state, text)
                 pcm = _floats_to_pcm16(audio)
                 chunks.append((pcm, int(model.sample_rate)))
@@ -368,6 +434,64 @@ def _render_sapi(turns: list[tuple[str, str]], accent: str) -> tuple[bytes, int]
         return None
 
 
+def _mp3_to_pcm16(mp3_path: Path) -> tuple[bytes, int]:
+    wav_path = mp3_path.with_suffix(".wav")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(mp3_path),
+            "-ac",
+            "1",
+            "-ar",
+            "22050",
+            "-sample_fmt",
+            "s16",
+            str(wav_path),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=120,
+    )
+    return _read_wav_pcm(wav_path)
+
+
+def _render_edge(turns: list[tuple[str, str]], accent: str) -> tuple[bytes, int] | None:
+    try:
+        import edge_tts
+    except Exception:
+        return None
+    chunks: list[tuple[bytes, int]] = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="nb-edge-") as tmp:
+            tmp_path = Path(tmp)
+
+            async def _synthesize() -> None:
+                for index, (role, text) in enumerate(turns):
+                    dest = tmp_path / f"turn-{index}.mp3"
+                    voice = edge_voice_for(role, accent)
+                    logger.info(
+                        "Edge TTS turn %s/%s role=%s voice=%s chars=%s",
+                        index + 1,
+                        len(turns),
+                        role,
+                        voice,
+                        len(text),
+                    )
+                    communicate = edge_tts.Communicate(text, voice)
+                    await communicate.save(str(dest))
+                    pcm, rate = await asyncio.to_thread(_mp3_to_pcm16, dest)
+                    chunks.append((pcm, rate))
+
+            # Call sites run this inside asyncio.to_thread, so no running loop here.
+            asyncio.run(_synthesize())
+        return _concat_pcm(chunks, pause_sec=0.5)
+    except Exception:
+        logger.exception("Edge TTS render failed")
+        return None
+
+
 def _render_say(turns: list[tuple[str, str]], accent: str) -> tuple[bytes, int] | None:
     from shutil import which
 
@@ -405,18 +529,20 @@ def render_script_wav(script: str, dest: Path, accent: str = "en-GB") -> float:
 
         engine = (settings.tts_engine or "auto").lower()
         rendered: tuple[bytes, int] | None = None
-        if engine in {"auto", "pocket"}:
-            rendered = _render_pocket(turns)
-            if rendered is None and engine in {"auto", "pocket"}:
-                rendered = _render_pocket_cli(turns)
-        if rendered is None and engine in {"auto", "say"}:
+        if engine in {"auto", "say"}:
             rendered = _render_say(turns, accent)
         if rendered is None and engine in {"auto", "sapi"}:
             rendered = _render_sapi(turns, accent)
+        if rendered is None and engine in {"auto", "edge"}:
+            rendered = _render_edge(turns, accent)
+        if rendered is None and engine in {"auto", "pocket"}:
+            rendered = _render_pocket(turns)
+            if rendered is None:
+                rendered = _render_pocket_cli(turns)
         if rendered is None:
             raise RuntimeError(
-                "Could not synthesize listening audio. Install pocket-tts "
-                "(pip install pocket-tts), use macOS say, or Windows SAPI."
+                "Could not synthesize listening audio. Install edge-tts "
+                "(pip install edge-tts), pocket-tts, or use macOS say / Windows SAPI."
             )
         pcm, rate = rendered
         _write_wav(dest, pcm, rate)

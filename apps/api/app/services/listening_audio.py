@@ -101,30 +101,131 @@ async def warmup_listening_audio() -> None:
         logger.exception("Listening audio warmup skipped")
 
 
-async def prepare_set_audio(set_id) -> dict:
+_prepare_inflight: set[str] = set()
+
+
+def _asset_status_row(asset: AudioAsset) -> dict:
+    path = asset_file(asset.uri)
+    return {
+        "id": str(asset.id),
+        "filename": Path(asset.uri).name,
+        "duration_sec": asset.duration_sec,
+        "ready": wav_is_playable(path),
+        "section": asset.section_label,
+    }
+
+
+async def listening_audio_status(set_id) -> dict:
+    """Readiness snapshot without synthesizing (safe for fast UI polls)."""
     async with SessionLocal() as db:
-        assets = (
-            await db.scalars(select(AudioAsset).where(AudioAsset.content_set_id == set_id))
-        ).all()
+        assets = list(
+            (await db.scalars(select(AudioAsset).where(AudioAsset.content_set_id == set_id))).all()
+        )
+        ready = [_asset_status_row(asset) for asset in assets]
+    ready_count = sum(1 for item in ready if item["ready"])
+    key = str(set_id)
+    return {
+        "assets": ready,
+        "ready_count": ready_count,
+        "total": len(ready),
+        "partial": ready_count < len(ready),
+        "preparing": key in _prepare_inflight,
+    }
+
+
+async def prepare_set_audio(set_id, *, max_synthesize: int = 1) -> dict:
+    """Synthesize missing section WAVs so the studio can poll/resume.
+
+    At most ``max_synthesize`` missing sections are rendered per call (default 1).
+    Already-playable files are only duration-synced. Commits after each section.
+    """
+    synthesize_left = max(0, max_synthesize)
+    async with SessionLocal() as db:
+        assets = list(
+            (await db.scalars(select(AudioAsset).where(AudioAsset.content_set_id == set_id))).all()
+        )
         ready = []
         for asset in assets:
             path = asset_file(asset.uri)
-            if not wav_is_playable(path):
-                await ensure_asset_audio(asset)
-            else:
-                duration = audio_duration_seconds(path)
-                if duration:
-                    asset.duration_sec = duration
-            ready.append(
-                {
-                    "id": str(asset.id),
-                    "filename": Path(asset.uri).name,
-                    "duration_sec": asset.duration_sec,
-                    "ready": wav_is_playable(asset_file(asset.uri)),
-                }
-            )
-        await db.commit()
-        return {"assets": ready}
+            try:
+                if wav_is_playable(path):
+                    duration = audio_duration_seconds(path)
+                    if duration:
+                        asset.duration_sec = duration
+                    await db.commit()
+                elif synthesize_left > 0:
+                    await ensure_asset_audio(asset)
+                    await db.commit()
+                    synthesize_left -= 1
+            except Exception:
+                await db.rollback()
+                logger.exception("Listening section prepare failed for %s", asset.uri)
+                # Re-load so later sections still run against a clean session.
+                asset = await db.get(AudioAsset, asset.id) or asset
+            ready.append(_asset_status_row(asset))
+        ready_count = sum(1 for item in ready if item["ready"])
+        return {
+            "assets": ready,
+            "ready_count": ready_count,
+            "total": len(ready),
+            "partial": ready_count < len(ready),
+            "preparing": str(set_id) in _prepare_inflight,
+        }
+
+
+async def _prepare_set_audio_background(set_id) -> None:
+    key = str(set_id)
+    try:
+        while True:
+            before = await listening_audio_status(set_id)
+            if before["total"] == 0 or before["ready_count"] >= before["total"]:
+                logger.info(
+                    "Listening audio ready for set %s (%s/%s)",
+                    key,
+                    before["ready_count"],
+                    before["total"],
+                )
+                return
+            result = await prepare_set_audio(set_id, max_synthesize=1)
+            if result["ready_count"] >= result["total"]:
+                logger.info(
+                    "Listening audio ready for set %s (%s/%s)",
+                    key,
+                    result["ready_count"],
+                    result["total"],
+                )
+                return
+            if result["ready_count"] <= before["ready_count"]:
+                logger.error(
+                    "Listening audio prepare stalled for set %s at %s/%s",
+                    key,
+                    result["ready_count"],
+                    result["total"],
+                )
+                return
+    except Exception:
+        logger.exception("Background listening prepare failed for %s", key)
+    finally:
+        _prepare_inflight.discard(key)
+
+
+def start_prepare_set_audio(set_id) -> dict | None:
+    """Kick a background synthesizer if the set is incomplete. Returns None (caller should status)."""
+    key = str(set_id)
+    if key in _prepare_inflight:
+        return None
+    _prepare_inflight.add(key)
+    asyncio.create_task(_prepare_set_audio_background(set_id), name=f"prepare-audio-{key}")
+    return None
+
+
+async def ensure_prepare_set_audio(set_id) -> dict:
+    """Return current readiness and ensure background synthesis is running when needed."""
+    status = await listening_audio_status(set_id)
+    if status["total"] and status["ready_count"] < status["total"]:
+        start_prepare_set_audio(set_id)
+        status = await listening_audio_status(set_id)
+    return status
 
 
 async def ensure_filename_audio(filename: str) -> Path:
